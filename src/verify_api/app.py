@@ -1,3 +1,4 @@
+import os
 from fastapi import HTTPException, Request
 from .quota import check_and_consume
 import re
@@ -47,9 +48,16 @@ def index():
 def verify_article(req: VerifyRequest, request: Request = None) -> dict[str, Any]:
     quota_info = None
     if request is not None:
-        quota_info = check_and_consume(request)
-        if not quota_info['allowed']:
-            raise HTTPException(status_code=429, detail=f"今日免费核查额度（{quota_info['limit']}次）已用完，明日 0 点自动重置。")
+        valid_codes = {c.strip().upper() for c in os.getenv("WENWEN_UNLOCK_CODES", "WENWEN2026,AEYOOMEVIP").split(",") if c.strip()}
+        unlock_code = (request.headers.get("X-Unlock-Code") or "").strip().upper()
+        if unlock_code and unlock_code in valid_codes:
+            quota_info = {"allowed": True, "unlocked": True, "remaining": 999, "limit": 999}
+        else:
+            quota_info = check_and_consume(request)
+            if unlock_code:
+                quota_info["invalid_code"] = True
+            if not quota_info["allowed"]:
+                raise HTTPException(status_code=429, detail=f"今日免费核查额度（{quota_info['limit']}次）已用完，请点击右下角「🔑 口令解锁」或明日 0 点再试。")
     t0 = time.perf_counter()
     text = (req.text or "").strip()
     if not text:

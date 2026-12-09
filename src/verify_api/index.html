@@ -171,15 +171,24 @@ async function runVerify() {
 
 <div id="ww-toolbar" style="position:fixed;right:20px;bottom:20px;z-index:9999;display:flex;gap:8px;align-items:center;">
   <span id="ww-quota" style="background:#1e293b;color:#f8fafc;padding:8px 12px;border-radius:8px;font-size:13px;display:none;"></span>
+  <button id="ww-unlock-btn" style="background:#0f766e;color:#fff;border:none;padding:9px 12px;border-radius:8px;font-size:13px;cursor:pointer;box-shadow:0 4px 12px rgba(15,118,110,.25);">🔑 口令解锁</button>
   <button id="ww-copy-btn" style="display:none;background:#2563eb;color:#fff;border:none;padding:9px 14px;border-radius:8px;font-size:13px;cursor:pointer;box-shadow:0 4px 12px rgba(37,99,235,.3);">📋 一键复制修订报告</button>
 </div>
 <script>
 (function(){
   const _f = window.fetch;
   let lastData = null;
-  window.fetch = async function(...args){
-    const res = await _f.apply(this, args);
-    if (String(args[0]).includes('/api/verify')) {
+  window.fetch = async function(input, init){
+    const url = String(input);
+    if (url.includes('/api/verify')) {
+      init = Object.assign({}, init);
+      const headers = new Headers(init.headers || {});
+      const code = localStorage.getItem('ww_unlock_code');
+      if (code) headers.set('X-Unlock-Code', code);
+      init.headers = headers;
+    }
+    const res = await _f.call(this, input, init);
+    if (url.includes('/api/verify')) {
       const c = res.clone();
       if (res.status === 429) {
         const e = await c.json().catch(()=>({}));
@@ -187,24 +196,52 @@ async function runVerify() {
       } else if (res.ok) {
         lastData = await c.json();
         const q = lastData.quota, qEl = document.getElementById('ww-quota'), btn = document.getElementById('ww-copy-btn');
-        if (q && qEl) { qEl.style.display='inline-block'; qEl.textContent=`今日剩余免费次数：${q.remaining} / ${q.limit}`; }
-        if (btn && lastData.items && lastData.items.length) btn.style.display='inline-block';
+        if (q && q.invalid_code) {
+          localStorage.removeItem('ww_unlock_code');
+          alert('解锁口令无效或已过期，已自动清除，当前按每日免费额度计次。');
+        }
+        if (q && qEl) {
+          qEl.style.display = 'inline-block';
+          qEl.textContent = q.unlocked ? '🔓 口令已解锁（不限次）' : `今日剩余免费次数：${q.remaining} / ${q.limit}`;
+        }
+        if (btn && lastData.items && lastData.items.length) btn.style.display = 'inline-block';
       }
     }
     return res;
   };
+  document.getElementById('ww-unlock-btn').onclick = function(){
+    const cur = localStorage.getItem('ww_unlock_code') || '';
+    const val = prompt('请输入内测/支持者解锁口令（留空确定可清除当前口令）：', cur);
+    if (val === null) return;
+    const clean = val.trim();
+    if (clean) {
+      localStorage.setItem('ww_unlock_code', clean);
+      alert('口令已保存，下次点击核查自动生效！');
+    } else {
+      localStorage.removeItem('ww_unlock_code');
+      alert('已清除本地解锁口令。');
+    }
+  };
   document.getElementById('ww-copy-btn').onclick = async function(){
     if (!lastData) return;
     const lb = {exact:'完全准确', fuzzy_diff:'错字/异文', author_mismatch:'作者张冠李戴', not_found:'未收录/疑伪'};
-    let md = `# 引文核查修订报告\n共识别 ${lastData.items.length} 处引文 · 耗时 ${lastData.total_latency_ms} ms\n\n`;
+    let md = `# 引文核查修订报告
+共识别 ${lastData.items.length} 处引文 · 耗时 ${lastData.total_latency_ms} ms
+
+`;
     lastData.items.forEach((it, i) => {
       const bm = it.best_match;
-      md += `${i+1}. 【${lb[it.match_type]||it.match_type}】“${it.input_quote}”\n`;
+      md += `${i+1}. 【${lb[it.match_type]||it.match_type}】“${it.input_quote}”
+`;
       if (bm) {
-        md += `   - 标准原文：${bm.canonical_segment}（《${bm.title}》·${bm.author}）\n`;
-        if (bm.author_check === 'mismatched') md += `   - 作者核对：稿件声称「${bm.claimed_author}」→ 实际「${bm.author}」\n`;
-        if (bm.diff_spans && bm.diff_spans.length) md += `   - 逐字差异：${bm.diff_spans.map(d=>`第${d.pos+1}字：${d.input||'无'}→${d.canonical||'无'}`).join('；')}\n`;
-      } else { md += `   - 提示：库中未收录，请警惕伪作或异文\n`; }
+        md += `   - 标准原文：${bm.canonical_segment}（《${bm.title}》·${bm.author}）
+`;
+        if (bm.author_check === 'mismatched') md += `   - 作者核对：稿件声称「${bm.claimed_author}」→ 实际「${bm.author}」
+`;
+        if (bm.diff_spans && bm.diff_spans.length) md += `   - 逐字差异：${bm.diff_spans.map(d=>`第${d.pos+1}字：${d.input||'无'}→${d.canonical||'无'}`).join('；')}
+`;
+      } else { md += `   - 提示：库中未收录，请警惕伪作或异文
+`; }
     });
     await navigator.clipboard.writeText(md);
     this.textContent = '✅ 已复制到剪贴板';
