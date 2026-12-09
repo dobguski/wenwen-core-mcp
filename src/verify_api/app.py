@@ -136,7 +136,6 @@ class MCPAuthMiddleware:
             await self.app(scope, replay_receive, send)
             return
 
-        # GET / DELETE 会话流或销毁请求：仅校验 Key 有效性，不扣次
         auth_res = verify_and_consume_api_key(raw_key, consume=False, rpc_method=method)
         if not auth_res["allowed"]:
             resp = JSONResponse(
@@ -182,23 +181,46 @@ def index():
 def verify_article(req: VerifyRequest, request: Request = None) -> dict[str, Any]:
     quota_info = None
     if request is not None:
-        valid_codes = {
-            c.strip().upper()
-            for c in os.getenv("WENWEN_UNLOCK_CODES", "WENWEN2026,AEYOOMEVIP").split(",")
-            if c.strip()
-        }
-        unlock_code = (request.headers.get("X-Unlock-Code") or "").strip().upper()
-        if unlock_code and unlock_code in valid_codes:
-            quota_info = {"allowed": True, "unlocked": True, "remaining": 999, "limit": 999}
+        auth_header = (request.headers.get("Authorization") or "").strip()
+        bearer_key = (
+            auth_header[7:].strip()
+            if auth_header.lower().startswith("bearer ")
+            else (request.headers.get("X-API-Key") or "").strip()
+        )
+        if bearer_key:
+            key_res = verify_and_consume_api_key(
+                bearer_key, consume=True, rpc_method="rest_api", tool_name="/api/verify"
+            )
+            if not key_res["allowed"]:
+                raise HTTPException(status_code=key_res["code"], detail=key_res["reason"])
+            quota_info = {
+                "allowed": True,
+                "auth_type": "api_key",
+                "owner": key_res["owner"],
+                "daily_used": key_res["daily_used"],
+                "daily_limit": key_res["daily_limit"],
+                "total_used": key_res["total_used"],
+                "total_quota": key_res["total_quota"],
+            }
         else:
-            quota_info = check_and_consume(request)
-            if unlock_code:
-                quota_info["invalid_code"] = True
-            if not quota_info["allowed"]:
-                raise HTTPException(
-                    status_code=429,
-                    detail=f"今日免费核查额度（{quota_info['limit']}次）已用完，请点击右下角「🔑 口令解锁」或明日 0 点再试。",
-                )
+            valid_codes = {
+                c.strip().upper()
+                for c in os.getenv("WENWEN_UNLOCK_CODES", "").split(",")
+                if c.strip()
+            }
+            unlock_code = (request.headers.get("X-Unlock-Code") or "").strip().upper()
+            if unlock_code and unlock_code in valid_codes:
+                quota_info = {"allowed": True, "unlocked": True, "remaining": 999, "limit": 999}
+            else:
+                quota_info = check_and_consume(request)
+                if unlock_code:
+                    quota_info["invalid_code"] = True
+                if not quota_info["allowed"]:
+                    raise HTTPException(
+                        status_code=429,
+                        detail=f"今日免费核查额度（{quota_info['limit']}次）已用完，请点击右下角「🔑 口令解锁」或明日 0 点再试。",
+                    )
+
     t0 = time.perf_counter()
     text = (req.text or "").strip()
     if not text:
@@ -257,5 +279,5 @@ def verify_article(req: VerifyRequest, request: Request = None) -> dict[str, Any
     }
 
 
-# 挂载 Remote MCP Streamable HTTP 端点（直接承接 /mcp，避免 trailing-slash 重定向）
+# 挂载 Remote MCP Streamable HTTP 端点
 app.mount("/", mcp_http_app)

@@ -1,0 +1,160 @@
+# 问问有文化 · 古诗文引文核查 MCP
+
+> 让 AI 不再一本正经地引错诗。
+> 面向大模型、写作工具与内容平台的可核查文史引文引擎。
+
+**在线体验：** <https://wenwen.aeyoome.com>
+**Remote MCP 端点：** `https://wenwen.aeyoome.com/mcp`（Streamable HTTP）
+
+---
+
+## 一、项目定位
+
+「问问有文化」采用 **Open-Core** 模式：
+
+- **开源（本仓库）**：MCP 接入协议、工具契约、适配层与调用示例。任何人可以审计请求/响应格式，也可以在自己的客户端里直接接入。
+- **托管（项目方运营）**：底层索引数据库（约 120 万篇诗词与古籍作品、CBDB 人物档案、《史记》事件库）与云端检索算力。数据体量大、需持续清洗与更新，因此不随仓库分发。
+
+你不需要部署数据库，也不需要准备 GPU：把端点加进 MCP 客户端，或调用一次 REST API 即可。
+
+---
+
+## 二、核心工具
+
+服务对外提供 5 个确定性只读工具，返回统一信封：`status` / `data` / `locators`（出处锚点）/ `coverage_warning` / `meta`。
+
+| 工具 | 作用 | 关键返回 |
+| --- | --- | --- |
+| `verify_quote` | 古诗文、名句的原文真伪、逐字错漏与作者归属核查 | `match_type`：`exact` / `fuzzy_diff` / `author_mismatch` / `not_found`；`diff_spans` 标注逐字差异；标准原文与出处 |
+| `search_works` | 按作者、题名、朝代或正文关键词检索诗词与古籍 | 作品列表、120 字摘要、作品 ID 与数据库定位 |
+| `get_person_profile` | 查询历史人物权威档案 | 朝代、字号、生卒、籍贯、CBDB 官职、代表作与作品数 |
+| `search_shiji_events` | 检索《史记》历史事件 | 事件名、年份、所属章节、《史记》原文摘录 |
+| `check_entity_ambiguity` | 同名 / 同字号人物消歧 | 候选实体列表、CBDB ID、生卒与作品数，用于二次确认 |
+
+### `verify_quote` 的三种典型判定
+
+- `exact`：引文与库中原文一致，且作者归属无误。
+- `fuzzy_diff`：原文存在，但有个别字词错漏、异体字或标点差异；`diff_spans` 会逐字给出「输入 vs 标准原文」。
+- `author_mismatch`：句子确实存在，但作者张冠李戴（例如把纳兰性德的词算到苏轼头上）。
+
+---
+
+## 三、零依赖快速接入
+
+> 把 `YOUR_API_KEY` 替换为你的 `ww_live_...` 密钥。MCP 握手（`initialize`）与工具列表拉取（`tools/list`）免费、不扣次；只有实际调用工具（`tools/call`）时扣减 1 次额度。
+
+### 1. Claude Code（命令行）
+
+```bash
+claude mcp add --transport http wenwen-culture \
+  https://wenwen.aeyoome.com/mcp \
+  --header "Authorization: Bearer YOUR_API_KEY"
+```
+
+添加后运行 `claude mcp list` 确认连接状态。
+
+### 2. Claude Desktop / Cursor
+
+编辑 `claude_desktop_config.json`（Claude Desktop）或 `~/.cursor/mcp.json`（Cursor）：
+
+```json
+{
+  "mcpServers": {
+    "wenwen-culture": {
+      "type": "http",
+      "url": "https://wenwen.aeyoome.com/mcp",
+      "headers": {
+        "Authorization": "Bearer YOUR_API_KEY"
+      }
+    }
+  }
+}
+```
+
+### 3. Cherry Studio
+
+在「设置 → MCP 服务器 → 添加」中选择 **Streamable HTTP**：
+
+- URL：`https://wenwen.aeyoome.com/mcp`
+- Header：`Authorization: Bearer YOUR_API_KEY`
+
+### 4. REST API（一卡双通）
+
+同一枚 `ww_live_...` 密钥同时适用于 MCP 与 REST，无需分别购买。
+
+```bash
+curl -X POST https://wenwen.aeyoome.com/api/verify \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer YOUR_API_KEY" \
+  -d '{"text":"苏轼曾写过“人生若只如初见”"}'
+```
+
+返回会指出作者归属错误，并将原句定位到纳兰性德《木兰花·拟古决绝词柬友》（示例输出为节选）：
+
+```json
+{
+  "status": "ok",
+  "stats": { "total": 1, "author_mismatch": 1 },
+  "items": [
+    {
+      "input_quote": "人生若只如初见",
+      "match_type": "author_mismatch",
+      "best_match": {
+        "title": "木兰花·拟古决绝词柬友",
+        "author": "纳兰性德",
+        "dynasty": "清",
+        "similarity": 1.0,
+        "author_check": "mismatched"
+      }
+    }
+  ]
+}
+```
+
+> 提示：`/api/verify` 支持一次提交长文，服务会自动识别引号内的诗句及其前文中的作者，逐条返回核查结果。
+
+---
+
+## 四、体验与商业授权
+
+| 方案 | 适用场景 | 权益 | 价格 |
+| --- | --- | --- | --- |
+| **免费体验版** | 初次试用、偶发核查 | Web 端每日 5 次免费核查，次日 0 点重置 | 免费 |
+| **Web 畅享口令卡** | 编辑、教师、自媒体 | 网页端无限次核查，支持长文批量粘贴 | ¥19.9 / 月 · ¥99 / 年 |
+| **MCP 开发者次卡包** | AI 应用、Agent、插件开发者 | 专属 `ww_live_...` 密钥；MCP + REST API 双端通用；次数永久有效 | ¥19.9 / 1,000 次 · ¥69 / 5,000 次 |
+| **专业版 / 团队定制** | 内容平台、出版机构、企业内训 | 每日 2,000 次高并发配额 + 专属支持 | ¥199 / 月起 |
+
+**购买与咨询：** [替换为你的爱发电/面包多或微信联系方式]
+
+**计费说明：** MCP 握手（`initialize`）与工具列表拉取（`tools/list`）免费、不扣次；仅实际调用工具（`tools/call`）时扣减 1 次额度。REST API `/api/verify` 每次请求扣减 1 次（无论文中有无可核查引文）。
+
+---
+
+## 五、开源与数据声明
+
+- 本仓库公开的是**接入层与契约规范**：MCP 工具定义、请求/响应格式、客户端配置示例。你可以自由审计、集成与二次开发。
+- **底层索引数据库与托管算力由项目方独立运营**，不包含在本仓库中；公开仓不含任何用户数据、密钥或生产环境配置。
+- 人物档案数据部分来自 **哈佛大学中国历代人物传记资料库（CBDB, China Biographical Database Project）** 的开放数据，谨致谢意。CBDB 数据按其原始许可使用。
+- 诗词、古籍原文的著作权状态依各自来源而定；本项目仅提供检索与比对能力，不对引文的最终使用授权负责。
+
+---
+
+## 本地开发（可选）
+
+```bash
+python -m venv .venv
+.venv\Scripts\activate        # Windows
+pip install -r requirements.txt
+
+# 配置数据库路径与解锁口令
+copy config\.env.example config\.env
+uvicorn src.verify_api.app:app --reload --port 8000
+```
+
+数据库路径通过 `config/.env` 中的 `WORKS_DB_PATH` / `POEMS_DB_PATH` 指定；`data/quote_trigram.db` 为可选的三字索引加速库。
+
+---
+
+---
+
+© 问问有文化 · 让每一次引用都有出处

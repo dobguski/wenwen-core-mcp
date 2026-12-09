@@ -1,10 +1,47 @@
-﻿
-data/*.db
+# ===== Python =====
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+build/
+dist/
+
+# ===== 环境变量与本地配置（含真实密钥） =====
+.env
+.env.*
+!.env.example
+config/.env
+config/.env.*
+!config/.env.example
+
+# ===== 数据库与大数据文件 =====
+*.db
+*.sqlite
+*.sqlite3
+*.sqlite*
+data/
+!data/.gitkeep
+
+# ===== 本地临时脚本 =====
 _patch*.py
 _fix*.py
 
-*.db
-__pycache__/
-*.pyc
-.venv/
-.env
+# ===== 过程资产（本地归档，不入公开仓） =====
+_过程资产/
+
+# ===== 内部工具配置与运维手册 =====
+.claude/
+docs/INTERNAL_OPS.md
+
+# ===== 编辑器 / 系统 =====
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
