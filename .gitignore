@@ -1,0 +1,10 @@
+﻿
+data/*.db
+_patch*.py
+_fix*.py
+
+*.db
+__pycache__/
+*.pyc
+.venv/
+.env

@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>📜</text></svg>">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>问问有文化 · 古诗文引文核查器 (Beta)</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; background: #f5f7fa; color: #1f2937; line-height: 1.6; }
+  header { background: #111827; color: #fff; padding: 16px 32px; display: flex; justify-content: space-between; align-items: center; }
+  header h1 { font-size: 18px; font-weight: 600; letter-spacing: 0.5px; }
+  header span { font-size: 12px; color: #9ca3af; background: #1f2937; padding: 4px 10px; border-radius: 12px; }
+  .container { max-width: 1200px; margin: 24px auto; padding: 0 20px; display: grid; grid-template-columns: 1fr 1.15fr; gap: 24px; }
+  .panel { background: #fff; border-radius: 10px; box-shadow: 0 1px 3px rgba(0,0,0,0.08); padding: 20px; display: flex; flex-direction: column; }
+  .panel-title { font-size: 15px; font-weight: 600; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; }
+  textarea { width: 100%; height: 420px; border: 1px solid #d1d5db; border-radius: 8px; padding: 14px; font-size: 14px; line-height: 1.8; resize: vertical; outline: none; }
+  textarea:focus { border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37,99,235,0.1); }
+  .actions { margin-top: 14px; display: flex; gap: 10px; }
+  button { cursor: pointer; border: none; border-radius: 6px; padding: 10px 18px; font-size: 14px; font-weight: 500; transition: 0.15s; }
+  .btn-primary { background: #2563eb; color: #fff; flex: 1; }
+  .btn-primary:hover { background: #1d4ed8; }
+  .btn-primary:disabled { background: #93c5fd; cursor: not-allowed; }
+  .btn-secondary { background: #f3f4f6; color: #374151; }
+  .btn-secondary:hover { background: #e5e7eb; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 16px; }
+  .stat-box { background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 8px; padding: 10px; text-align: center; }
+  .stat-num { font-size: 20px; font-weight: 700; }
+  .stat-label { font-size: 12px; color: #6b7280; }
+  .c-green { color: #059669; } .c-yellow { color: #d97706; } .c-red { color: #dc2626; } .c-gray { color: #6b7280; }
+  .results { overflow-y: auto; max-height: 460px; display: flex; flex-direction: column; gap: 12px; }
+  .card { border: 1px solid #e5e7eb; border-radius: 8px; padding: 14px; border-left: 4px solid #9ca3af; }
+  .card.exact { border-left-color: #10b981; }
+  .card.fuzzy_diff { border-left-color: #f59e0b; }
+  .card.author_mismatch { border-left-color: #ef4444; }
+  .card.not_found { border-left-color: #6b7280; background: #fafafa; }
+  .card-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+  .badge { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 4px; }
+  .badge.exact { background: #d1fae5; color: #065f46; }
+  .badge.fuzzy_diff { background: #fef3c7; color: #92400e; }
+  .badge.author_mismatch { background: #fee2e2; color: #991b1b; }
+  .badge.not_found { background: #e5e7eb; color: #374151; }
+  .quote-text { font-size: 15px; font-weight: 600; margin-bottom: 6px; }
+  .detail { font-size: 13px; color: #4b5563; margin-top: 4px; }
+  .diff-del { background: #fee2e2; color: #b91c1c; text-decoration: line-through; padding: 0 3px; border-radius: 3px; }
+  .diff-add { background: #d1fae5; color: #047857; font-weight: 600; padding: 0 3px; border-radius: 3px; }
+  .locator { margin-top: 8px; font-size: 12px; color: #6b7280; background: #f9fafb; padding: 6px 10px; border-radius: 4px; }
+  .empty { text-align: center; color: #9ca3af; padding: 80px 20px; font-size: 14px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>问问有文化 · 古诗文引文核查器</h1>
+  <span>只读确定性引擎 · 120万篇作品/诗词库</span>
+</header>
+<div class="container">
+  <div class="panel">
+    <div class="panel-title">
+      <span>待核查文案（自动识别引号内的诗句与作者）</span>
+      <button class="btn-secondary" style="padding:4px 10px;font-size:12px;" onclick="fillSample()">填入测试样例</button>
+    </div>
+    <textarea id="inputText" placeholder="请粘贴公众号文章、短视频脚本或文史稿件，例如：杜甫写过“窗前明月光，疑是地上霜”..."></textarea>
+    <div class="actions">
+      <button class="btn-primary" id="verifyBtn" onclick="runVerify()">一键核查引文真伪</button>
+      <button class="btn-secondary" onclick="document.getElementById('inputText').value=''">清空</button>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="panel-title">
+      <span>核查报告</span>
+      <span id="latency" style="font-size:12px;color:#6b7280;font-weight:400;"></span>
+    </div>
+    <div class="stats">
+      <div class="stat-box"><div class="stat-num c-green" id="sExact">0</div><div class="stat-label">完全准确</div></div>
+      <div class="stat-box"><div class="stat-num c-yellow" id="sFuzzy">0</div><div class="stat-label">错字/异文</div></div>
+      <div class="stat-box"><div class="stat-num c-red" id="sAuthor">0</div><div class="stat-label">张冠李戴</div></div>
+      <div class="stat-box"><div class="stat-num c-gray" id="sNotFound">0</div><div class="stat-label">未收录/疑伪</div></div>
+    </div>
+    <div class="results" id="results">
+      <div class="empty">点击左侧「填入测试样例」并核查，体验 3 秒揪出错字与伪作</div>
+    </div>
+  </div>
+</div>
+
+<script>
+function fillSample() {
+  document.getElementById('inputText').value =
+`盛唐诗坛群星璀璨。当年杜甫写过“窗前明月光，疑是地上霜”，寥寥十字道尽游子思乡之情。
+而王维的边塞名句“大漠孤烟直，长河落日圆”更是千古绝唱。
+到了宋代，苏轼曾说“人生如逆旅，我亦是行人”，写出了旷达的人生境界。
+另外网上常流传苏轼写过“世上本没有路，走的人多了，也便成了路”，其实需要核实出处。`;
+}
+
+const BADGE_MAP = {
+  exact: '完全准确',
+  fuzzy_diff: '存在错字/异文',
+  author_mismatch: '作者张冠李戴',
+  not_found: '库中未收录/疑似伪作'
+};
+
+async function runVerify() {
+  const text = document.getElementById('inputText').value.trim();
+  if (!text) return alert('请先输入或粘贴文案');
+  const btn = document.getElementById('verifyBtn');
+  btn.disabled = true;
+  btn.innerText = '正在核查 120 万篇古籍库...';
+
+  try {
+    const resp = await fetch('/api/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text })
+    });
+    const data = await resp.json();
+    if (data.status !== 'ok') { alert(data.message); return; }
+
+    document.getElementById('sExact').innerText = data.stats.exact;
+    document.getElementById('sFuzzy').innerText = data.stats.fuzzy_diff;
+    document.getElementById('sAuthor').innerText = data.stats.author_mismatch;
+    document.getElementById('sNotFound').innerText = data.stats.not_found;
+    document.getElementById('latency').innerText = `共识别 ${data.stats.total} 处引文 · 耗时 ${data.total_latency_ms} ms`;
+
+    const box = document.getElementById('results');
+    if (!data.items.length) {
+      box.innerHTML = '<div class="empty">未在文案中检测到引号（“”或「」）包裹的古诗文引文</div>';
+      return;
+    }
+
+    box.innerHTML = data.items.map(item => {
+      const bm = item.best_match;
+      let detailHtml = '';
+      if (bm) {
+        const diffHtml = (bm.diff_spans || []).map(d =>
+          `第 ${d.pos + 1} 字：<span class="diff-del">${d.input || '漏字'}</span> → <span class="diff-add">${d.canonical || '多字'}</span>`
+        ).join('； ');
+        const authorHtml = item.claimed_author
+          ? (bm.author_check === 'mismatched'
+              ? `稿件声称作者：<span class="diff-del">${item.claimed_author}</span>，实际作者：<span class="diff-add">${bm.author}</span>`
+              : `作者核验通过：${bm.author}`)
+          : `实际作者：${bm.author || '未知'}`;
+        detailHtml = `
+          <div class="detail"><strong>标准原文：</strong>${bm.canonical_segment}（《${bm.title}》）</div>
+          <div class="detail">${authorHtml}</div>
+          ${diffHtml ? `<div class="detail"><strong>逐字差异：</strong>${diffHtml}</div>` : ''}
+        `;
+      } else {
+        detailHtml = `<div class="detail">${(item.warnings || ['库中未收录该引文，请人工复核']).join('；')}</div>`;
+      }
+      const locHtml = (item.locators && item.locators.length)
+        ? `<div class="locator">出处锚点：${item.locators[0].source_label}（${item.locators[0].db} #${item.locators[0].record_id}）</div>`
+        : '';
+      return `
+        <div class="card ${item.match_type}">
+          <div class="card-head">
+            <span class="badge ${item.match_type}">${BADGE_MAP[item.match_type]}</span>
+            <span style="font-size:12px;color:#9ca3af;">${item.latency_ms} ms</span>
+          </div>
+          <div class="quote-text">“${item.input_quote}”</div>
+          ${detailHtml}
+          ${locHtml}
+        </div>
+      `;
+    }).join('');
+  } finally {
+    btn.disabled = false;
+    btn.innerText = '一键核查引文真伪';
+  }
+}
+</script>
+
+<div id="ww-toolbar" style="position:fixed;right:20px;bottom:20px;z-index:9999;display:flex;gap:8px;align-items:center;">
+  <span id="ww-quota" style="background:#1e293b;color:#f8fafc;padding:8px 12px;border-radius:8px;font-size:13px;display:none;"></span>
+  <button id="ww-copy-btn" style="display:none;background:#2563eb;color:#fff;border:none;padding:9px 14px;border-radius:8px;font-size:13px;cursor:pointer;box-shadow:0 4px 12px rgba(37,99,235,.3);">📋 一键复制修订报告</button>
+</div>
+<script>
+(function(){
+  const _f = window.fetch;
+  let lastData = null;
+  window.fetch = async function(...args){
+    const res = await _f.apply(this, args);
+    if (String(args[0]).includes('/api/verify')) {
+      const c = res.clone();
+      if (res.status === 429) {
+        const e = await c.json().catch(()=>({}));
+        alert(e.detail || '今日免费次数已用完');
+      } else if (res.ok) {
+        lastData = await c.json();
+        const q = lastData.quota, qEl = document.getElementById('ww-quota'), btn = document.getElementById('ww-copy-btn');
+        if (q && qEl) { qEl.style.display='inline-block'; qEl.textContent=`今日剩余免费次数：${q.remaining} / ${q.limit}`; }
+        if (btn && lastData.items && lastData.items.length) btn.style.display='inline-block';
+      }
+    }
+    return res;
+  };
+  document.getElementById('ww-copy-btn').onclick = async function(){
+    if (!lastData) return;
+    const lb = {exact:'完全准确', fuzzy_diff:'错字/异文', author_mismatch:'作者张冠李戴', not_found:'未收录/疑伪'};
+    let md = `# 引文核查修订报告\n共识别 ${lastData.items.length} 处引文 · 耗时 ${lastData.total_latency_ms} ms\n\n`;
+    lastData.items.forEach((it, i) => {
+      const bm = it.best_match;
+      md += `${i+1}. 【${lb[it.match_type]||it.match_type}】“${it.input_quote}”\n`;
+      if (bm) {
+        md += `   - 标准原文：${bm.canonical_segment}（《${bm.title}》·${bm.author}）\n`;
+        if (bm.author_check === 'mismatched') md += `   - 作者核对：稿件声称「${bm.claimed_author}」→ 实际「${bm.author}」\n`;
+        if (bm.diff_spans && bm.diff_spans.length) md += `   - 逐字差异：${bm.diff_spans.map(d=>`第${d.pos+1}字：${d.input||'无'}→${d.canonical||'无'}`).join('；')}\n`;
+      } else { md += `   - 提示：库中未收录，请警惕伪作或异文\n`; }
+    });
+    await navigator.clipboard.writeText(md);
+    this.textContent = '✅ 已复制到剪贴板';
+    setTimeout(()=>{ this.textContent = '📋 一键复制修订报告'; }, 2000);
+  };
+})();
+</script>
+</body>
+</html>
