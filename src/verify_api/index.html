@@ -77,7 +77,7 @@
       <span>待核查文案（自动识别引号内的诗句与作者）</span>
       <button class="btn-secondary" style="padding:4px 10px;font-size:12px;" onclick="fillSample()">填入测试样例</button>
     </div>
-    <textarea id="inputText" placeholder="请粘贴公众号文章、短视频脚本或文史稿件，例如：杜甫写过“窗前明月光，疑是地上霜”..."></textarea>
+    <textarea id="inputText" maxlength="5000" placeholder="请粘贴公众号文章、短视频脚本或文史稿件，例如：杜甫写过“窗前明月光，疑是地上霜”...（单次最多 5000 字）"></textarea>
     <div class="actions">
       <button class="btn-primary" id="verifyBtn" onclick="runVerify()">一键核查引文真伪</button>
       <button class="btn-secondary" onclick="document.getElementById('inputText').value=''">清空</button>
@@ -122,6 +122,27 @@ const BADGE_MAP = {
   not_found: '库中未收录/疑似伪作'
 };
 
+function escapeHtml(value) {
+  return String(value == null ? '' : value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function formatDetail(detail) {
+  if (Array.isArray(detail)) {
+    return detail.map(function(d) {
+      return (d && (d.msg || d.message)) || '';
+    }).filter(Boolean).join('；');
+  }
+  if (detail && typeof detail === 'object') {
+    return detail.message || JSON.stringify(detail);
+  }
+  return detail ? String(detail) : '';
+}
+
 async function runVerify() {
   const text = document.getElementById('inputText').value.trim();
   if (!text) return alert('请先输入或粘贴文案');
@@ -138,7 +159,7 @@ async function runVerify() {
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok) {
       if (resp.status === 429) return; // 购买弹窗已由 fetch 包装器打开
-      alert(data.message || data.detail || `请求失败（HTTP ${resp.status}）`);
+      alert(data.message || formatDetail(data.detail) || `请求失败（HTTP ${resp.status}）`);
       return;
     }
     if (data.status !== 'ok') { alert(data.message || '核查失败'); return; }
@@ -157,34 +178,36 @@ async function runVerify() {
 
     box.innerHTML = data.items.map(item => {
       const bm = item.best_match;
+      const mt = BADGE_MAP[item.match_type] ? item.match_type : 'not_found';
+      const badge = BADGE_MAP[mt];
       let detailHtml = '';
       if (bm) {
         const diffHtml = (bm.diff_spans || []).map(d =>
-          `第 ${d.pos + 1} 字：<span class="diff-del">${d.input || '漏字'}</span> → <span class="diff-add">${d.canonical || '多字'}</span>`
+          `第 ${Number(d.pos) + 1} 字：<span class="diff-del">${escapeHtml(d.input || '漏字')}</span> → <span class="diff-add">${escapeHtml(d.canonical || '多字')}</span>`
         ).join('； ');
         const authorHtml = item.claimed_author
           ? (bm.author_check === 'mismatched'
-              ? `稿件声称作者：<span class="diff-del">${item.claimed_author}</span>，实际作者：<span class="diff-add">${bm.author}</span>`
-              : `作者核验通过：${bm.author}`)
-          : `实际作者：${bm.author || '未知'}`;
+              ? `稿件声称作者：<span class="diff-del">${escapeHtml(item.claimed_author)}</span>，实际作者：<span class="diff-add">${escapeHtml(bm.author)}</span>`
+              : `作者核验通过：${escapeHtml(bm.author)}`)
+          : `实际作者：${escapeHtml(bm.author || '未知')}`;
         detailHtml = `
-          <div class="detail"><strong>标准原文：</strong>${bm.canonical_segment}（《${bm.title}》）</div>
+          <div class="detail"><strong>标准原文：</strong>${escapeHtml(bm.canonical_segment)}（《${escapeHtml(bm.title)}》）</div>
           <div class="detail">${authorHtml}</div>
           ${diffHtml ? `<div class="detail"><strong>逐字差异：</strong>${diffHtml}</div>` : ''}
         `;
       } else {
-        detailHtml = `<div class="detail">${(item.warnings || ['库中未收录该引文，请人工复核']).join('；')}</div>`;
+        detailHtml = `<div class="detail">${escapeHtml((item.warnings || ['库中未收录该引文，请人工复核']).join('；'))}</div>`;
       }
       const locHtml = (item.locators && item.locators.length)
-        ? `<div class="locator">出处锚点：${item.locators[0].source_label}（${item.locators[0].db} #${item.locators[0].record_id}）</div>`
+        ? `<div class="locator">出处锚点：${escapeHtml(item.locators[0].source_label)}（${escapeHtml(item.locators[0].db)} #${escapeHtml(item.locators[0].record_id)}）</div>`
         : '';
       return `
-        <div class="card ${item.match_type}">
+        <div class="card ${mt}">
           <div class="card-head">
-            <span class="badge ${item.match_type}">${BADGE_MAP[item.match_type]}</span>
-            <span style="font-size:12px;color:#9ca3af;">${item.latency_ms} ms</span>
+            <span class="badge ${mt}">${badge}</span>
+            <span style="font-size:12px;color:#9ca3af;">${escapeHtml(item.latency_ms)} ms</span>
           </div>
-          <div class="quote-text">“${item.input_quote}”</div>
+          <div class="quote-text">“${escapeHtml(item.input_quote)}”</div>
           ${detailHtml}
           ${locHtml}
         </div>
@@ -226,11 +249,28 @@ async function runVerify() {
 
   function withUtm(url) {
     if (!url) return '';
-    const sep = url.indexOf('?') >= 0 ? '&' : '?';
-    return url + sep + 'utm_source=wenwen&utm_medium=unlock_modal';
+    const hashIndex = url.indexOf('#');
+    const base = hashIndex >= 0 ? url.slice(0, hashIndex) : url;
+    const frag = hashIndex >= 0 ? url.slice(hashIndex) : '';
+    const sep = base.indexOf('?') >= 0 ? '&' : '?';
+    return base + sep + 'utm_source=wenwen&utm_medium=unlock_modal' + frag;
   }
 
-  function openUnlockModal(reason) {
+  function safeHttpUrl(url) {
+    if (!url) return '';
+    try {
+      const u = new URL(url, window.location.origin);
+      return (u.protocol === 'http:' || u.protocol === 'https:') ? u.href : '';
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function isValidCode(value) {
+    return /^[A-Za-z0-9_-]{8,128}$/.test(value);
+  }
+
+  function openUnlockModal(reason, detail) {
     const mask = document.getElementById('ww-modal-mask');
     if (!mask) return;
     const title = document.getElementById('ww-modal-title');
@@ -238,10 +278,10 @@ async function runVerify() {
     const input = document.getElementById('ww-modal-input');
     if (reason === 'quota') {
       title.textContent = '今日免费额度已用完';
-      desc.textContent = '购买网页月卡可无限次核查，或明日 0 点后再试。已有口令请在下方输入。';
+      desc.textContent = detail || '购买网页月卡可无限次核查，或明日 0 点后再试。已有口令请在下方输入。';
     } else {
       title.textContent = '口令解锁';
-      desc.textContent = '输入购买后获得的口令，可无限次核查。';
+      desc.textContent = detail || '输入购买后获得的口令，可无限次核查。';
     }
     input.value = localStorage.getItem('ww_unlock_code') || '';
     mask.classList.add('show');
@@ -255,8 +295,8 @@ async function runVerify() {
 
   fetch('/api/config').then(function(r){ return r.json(); }).then(function(cfg){
     if (!cfg) return;
-    WW_CONFIG.buy_url = cfg.buy_url || '';
-    WW_CONFIG.buy_qr_url = cfg.buy_qr_url || '';
+    WW_CONFIG.buy_url = safeHttpUrl(cfg.buy_url || '');
+    WW_CONFIG.buy_qr_url = safeHttpUrl(cfg.buy_qr_url || '');
     const buyBtn = document.getElementById('ww-buy-btn');
     const modalBuy = document.getElementById('ww-modal-buy');
     if (WW_CONFIG.buy_url) {
@@ -275,15 +315,23 @@ async function runVerify() {
       init = Object.assign({}, init);
       const headers = new Headers(init.headers || {});
       const code = localStorage.getItem('ww_unlock_code');
-      if (code) headers.set('X-Unlock-Code', code);
+      if (code && isValidCode(code)) {
+        headers.set('X-Unlock-Code', code);
+      } else if (code) {
+        localStorage.removeItem('ww_unlock_code');
+      }
       init.headers = headers;
     }
     const res = await _f.call(this, input, init);
     if (url.includes('/api/verify')) {
       const c = res.clone();
       if (res.status === 429) {
-        await c.json().catch(()=> ({}));
-        openUnlockModal('quota');
+        const e = await c.json().catch(()=> ({}));
+        const detail = formatDetail(e.detail) || '';
+        if (/口令无效|已过期|已吊销|额度上限/.test(detail)) {
+          localStorage.removeItem('ww_unlock_code');
+        }
+        openUnlockModal('quota', detail);
       } else if (res.ok) {
         lastData = await c.json();
         const q = lastData.quota, qEl = document.getElementById('ww-quota'), btn = document.getElementById('ww-copy-btn');
@@ -313,6 +361,10 @@ async function runVerify() {
     const input = document.getElementById('ww-modal-input');
     const val = (input.value || '').trim();
     if (!val) { alert('请先输入口令。'); return; }
+    if (!isValidCode(val)) {
+      alert('口令只能包含字母、数字、下划线和短横线（8–128 位），请重新粘贴。');
+      return;
+    }
     localStorage.setItem('ww_unlock_code', val);
     closeUnlockModal();
     alert('口令已保存，下次核查自动生效。');
