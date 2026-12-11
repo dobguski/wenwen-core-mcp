@@ -1,15 +1,19 @@
+from collections import deque
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+import html
 import inspect
 import json
 import os
 import re
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
@@ -24,11 +28,146 @@ from src.mcp_server.server import mcp as mcp_server
 from src.verify_api.quota import (
     DAILY_LIMIT,
     QUOTA_DB,
+    WEB_CODE_DAILY_LIMIT,
+    WEB_SESSION_TTL_SECONDS,
     check_and_consume,
     check_api_key_quota,
+    get_client_ip,
+    hash_api_key,
+    init_db,
+    issue_web_session_token,
+    normalize_web_code,
+    refund_api_key_batch,
+    reserve_api_key_batch,
     validate_web_code,
+    validate_web_code_by_hash,
     verify_and_consume_api_key,
+    verify_web_session_token,
 )
+
+WEB_SESSION_COOKIE = "ww_web_session"
+_FALLBACK_TOOL_NAMES = {
+    "verify_quote",
+    "search_works",
+    "get_person_profile",
+    "check_entity_ambiguity",
+}
+
+try:
+    MAX_BODY_BYTES = int(os.getenv("WENWEN_MAX_BODY_BYTES", "262144"))
+except ValueError:
+    MAX_BODY_BYTES = 262144
+
+try:
+    WEB_RATE_LIMIT_PER_MIN = int(os.getenv("WENWEN_WEB_RATE_LIMIT_PER_MIN", "6"))
+except ValueError:
+    WEB_RATE_LIMIT_PER_MIN = 6
+
+
+def _known_tool_names() -> set[str]:
+    """动态从已注册的 MCPServer 读取工具白名单，避免与 server.py 漂移。"""
+    tm = getattr(mcp_server, "_tool_manager", None)
+    tools = getattr(tm, "_tools", None)
+    if isinstance(tools, dict) and tools:
+        return set(tools.keys())
+    return set(_FALLBACK_TOOL_NAMES)
+
+
+def _quota_headers(quota_res: dict[str, Any]) -> list[tuple[bytes, bytes]]:
+    """构造标准额度响应头（字节形式，便于 ASGI 与 FastAPI 共用）。"""
+    daily_used = quota_res.get("daily_used")
+    daily_limit = quota_res.get("daily_limit")
+    remaining_total = quota_res.get("remaining_total")
+    if remaining_total is None and quota_res.get("total_quota", -1) >= 0:
+        remaining_total = max(0, quota_res["total_quota"] - quota_res.get("total_used", 0))
+    headers: list[tuple[bytes, bytes]] = []
+    if daily_used is not None:
+        headers.append((b"x-wenwen-quota-daily-used", str(daily_used).encode("latin1")))
+    if daily_limit is not None:
+        headers.append((b"x-wenwen-quota-daily-limit", str(daily_limit).encode("latin1")))
+    if remaining_total is not None:
+        headers.append((b"x-wenwen-quota-total-remaining", str(remaining_total).encode("latin1")))
+    else:
+        headers.append((b"x-wenwen-quota-total-remaining", b"unlimited"))
+    return headers
+
+
+def _count_mcp_payload_errors(raw_bytes: bytes) -> int:
+    """从 JSON 或 SSE 响应体中检测 JSON-RPC error 或工具 isError:true 数量。"""
+    if not raw_bytes:
+        return 0
+    text = raw_bytes.decode("utf-8", "ignore").strip()
+    if not text:
+        return 0
+
+    candidates: list[str] = []
+    if text.startswith("{") or text.startswith("["):
+        candidates.append(text)
+    else:
+        for line in text.splitlines():
+            line = line.strip()
+            if line.startswith("data:"):
+                payload = line[5:].strip()
+                if payload and payload != "[DONE]":
+                    candidates.append(payload)
+
+    errors = 0
+    for chunk in candidates:
+        try:
+            obj = json.loads(chunk)
+        except Exception:
+            continue
+        items = obj if isinstance(obj, list) else [obj]
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            if "error" in item and item["error"] is not None:
+                errors += 1
+                continue
+            result = item.get("result")
+            if isinstance(result, dict) and result.get("isError") is True:
+                errors += 1
+    return errors
+
+
+class _SlidingWindowLimiter:
+    """轻量进程内滑动窗口限频器（仅用于 Web 端点防脚本高频刷接口）。"""
+
+    def __init__(self, max_requests: int, window_seconds: float = 60.0):
+        self.max_requests = max_requests
+        self.window_seconds = window_seconds
+        self._lock = threading.Lock()
+        self._buckets: dict[str, deque[float]] = {}
+
+    def allow(self, key: str, max_override: int | None = None) -> bool:
+        limit = self.max_requests if max_override is None else max_override
+        if limit <= 0:
+            return True
+        now = time.monotonic()
+        cutoff = now - self.window_seconds
+        with self._lock:
+            dq = self._buckets.get(key)
+            if dq is None:
+                dq = deque()
+                self._buckets[key] = dq
+            while dq and dq[0] <= cutoff:
+                dq.popleft()
+            if len(dq) >= limit:
+                return False
+            dq.append(now)
+            # 简单防内存膨胀：键数超过 4096 时清理空桶
+            if len(self._buckets) > 4096:
+                stale = [k for k, v in self._buckets.items() if not v or v[-1] <= cutoff]
+                for k in stale:
+                    del self._buckets[k]
+            return True
+
+    def reset(self) -> None:
+        with self._lock:
+            self._buckets.clear()
+
+
+WEB_RATE_LIMITER = _SlidingWindowLimiter(max_requests=WEB_RATE_LIMIT_PER_MIN, window_seconds=60.0)
 
 
 def _build_mcp_http_app():
@@ -50,12 +189,13 @@ mcp_http_app = _build_mcp_http_app()
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    init_db()
     async with mcp_server.session_manager.run():
         yield
 
 
 class MCPAuthMiddleware:
-    """纯 ASGI 鉴权与计次中间件：仅拦截 /mcp 路径，不缓冲流式响应。"""
+    """纯 ASGI 鉴权与原子计次中间件：仅拦截 /mcp 路径，支持额度头注入与下游异常自动回补。"""
 
     def __init__(self, app):
         self.app = app
@@ -103,32 +243,30 @@ class MCPAuthMiddleware:
                 except Exception:
                     rpc_method = "invalid_json"
 
+            quota_meta: dict[str, Any] | None = None
+            reserved_names: list[str] = []
+
             if tool_calls:
-                # 先鉴权/预检额度，再校验工具名：未带或无效密钥一律 401/403
-                preview = check_api_key_quota(
-                    raw_key,
-                    len(tool_calls),
-                    rpc_method="tools/call",
-                    tool_name="batch",
-                    audit=True,
-                )
-                if not preview["allowed"]:
+                # 1. 先做密钥合法性鉴权（不扣次），防止未授权探测工具白名单
+                auth_only = check_api_key_quota(raw_key, 0)
+                if not auth_only["allowed"]:
                     resp = JSONResponse(
-                        status_code=preview["code"],
+                        status_code=auth_only["code"],
                         content={
                             "jsonrpc": "2.0",
                             "id": req_id,
-                            "error": {"code": -32001, "message": preview["reason"]},
+                            "error": {"code": -32001, "message": auth_only["reason"]},
                         },
                     )
                     await resp(scope, receive, send)
                     return
 
-                parsed_calls: list[tuple[dict[str, Any], str]] = []
+                # 2. 校验工具白名单与 params 类型（无效工具返回 400 且不扣次）
+                known_tools = _known_tool_names()
                 for tc in tool_calls:
                     params = tc.get("params")
                     tool_name = str(params.get("name", "")) if isinstance(params, dict) else ""
-                    if tool_name not in KNOWN_TOOL_NAMES:
+                    if tool_name not in known_tools:
                         resp = JSONResponse(
                             status_code=400,
                             content={
@@ -142,23 +280,22 @@ class MCPAuthMiddleware:
                         )
                         await resp(scope, receive, send)
                         return
-                    parsed_calls.append((tc, tool_name))
+                    reserved_names.append(tool_name)
 
-                for tc, tool_name in parsed_calls:
-                    auth_res = verify_and_consume_api_key(
-                        raw_key, consume=True, rpc_method="tools/call", tool_name=tool_name
+                # 3. 单次 BEGIN IMMEDIATE 事务内原子批量扣减
+                reserve_res = reserve_api_key_batch(raw_key, reserved_names, rpc_method="tools/call")
+                if not reserve_res["allowed"]:
+                    resp = JSONResponse(
+                        status_code=reserve_res["code"],
+                        content={
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "error": {"code": -32001, "message": reserve_res["reason"]},
+                        },
                     )
-                    if not auth_res["allowed"]:
-                        resp = JSONResponse(
-                            status_code=auth_res["code"],
-                            content={
-                                "jsonrpc": "2.0",
-                                "id": tc.get("id", req_id),
-                                "error": {"code": -32001, "message": auth_res["reason"]},
-                            },
-                        )
-                        await resp(scope, receive, send)
-                        return
+                    await resp(scope, receive, send)
+                    return
+                quota_meta = reserve_res
             else:
                 auth_res = verify_and_consume_api_key(raw_key, consume=False, rpc_method=rpc_method)
                 if not auth_res["allowed"]:
@@ -172,6 +309,7 @@ class MCPAuthMiddleware:
                     )
                     await resp(scope, receive, send)
                     return
+                quota_meta = auth_res
 
             body_sent = False
 
@@ -182,7 +320,59 @@ class MCPAuthMiddleware:
                     return {"type": "http.request", "body": full_body, "more_body": False}
                 return await receive()
 
-            await self.app(scope, replay_receive, send)
+            response_status = 200
+            sniff_buf = bytearray()
+            max_sniff = 65536
+            extra_headers = _quota_headers(quota_meta) if quota_meta else []
+
+            async def send_wrapper(message):
+                nonlocal response_status
+                if message["type"] == "http.response.start":
+                    response_status = int(message.get("status", 200))
+                    if extra_headers:
+                        resp_headers = list(message.get("headers", []))
+                        existing = {k.lower() for k, _ in resp_headers}
+                        for k, v in extra_headers:
+                            if k not in existing:
+                                resp_headers.append((k, v))
+                        message = {**message, "headers": resp_headers}
+                elif message["type"] == "http.response.body" and reserved_names and len(sniff_buf) < max_sniff:
+                    chunk = message.get("body", b"")
+                    if chunk:
+                        sniff_buf.extend(chunk[: max_sniff - len(sniff_buf)])
+                await send(message)
+
+            try:
+                await self.app(scope, replay_receive, send_wrapper)
+            except Exception:
+                if reserved_names and quota_meta:
+                    refund_api_key_batch(
+                        quota_meta["key_hash"],
+                        len(reserved_names),
+                        day=quota_meta.get("day"),
+                        rpc_method="tools/call",
+                        tool_name=reserved_names[0] if len(reserved_names) == 1 else "batch",
+                        reason="error",
+                    )
+                raise
+
+            if reserved_names and quota_meta:
+                refund_count = 0
+                if response_status >= 400:
+                    refund_count = len(reserved_names)
+                else:
+                    err_cnt = _count_mcp_payload_errors(bytes(sniff_buf))
+                    if err_cnt > 0:
+                        refund_count = min(len(reserved_names), err_cnt)
+                if refund_count > 0:
+                    refund_api_key_batch(
+                        quota_meta["key_hash"],
+                        refund_count,
+                        day=quota_meta.get("day"),
+                        rpc_method="tools/call",
+                        tool_name=reserved_names[0] if len(reserved_names) == 1 else "batch",
+                        reason="error",
+                    )
             return
 
         auth_res = verify_and_consume_api_key(raw_key, consume=False, rpc_method=method)
@@ -194,21 +384,19 @@ class MCPAuthMiddleware:
             await resp(scope, receive, send)
             return
 
-        await self.app(scope, receive, send)
+        extra_headers = _quota_headers(auth_res)
 
+        async def send_wrapper_non_post(message):
+            if message["type"] == "http.response.start" and extra_headers:
+                resp_headers = list(message.get("headers", []))
+                existing = {k.lower() for k, _ in resp_headers}
+                for k, v in extra_headers:
+                    if k not in existing:
+                        resp_headers.append((k, v))
+                message = {**message, "headers": resp_headers}
+            await send(message)
 
-try:
-    MAX_BODY_BYTES = int(os.getenv("WENWEN_MAX_BODY_BYTES", "262144"))
-except ValueError:
-    MAX_BODY_BYTES = 262144
-
-KNOWN_TOOL_NAMES = {
-    "verify_quote",
-    "search_works",
-    "get_person_profile",
-    "search_shiji_events",
-    "check_entity_ambiguity",
-}
+        await self.app(scope, receive, send_wrapper_non_post)
 
 
 class BodyLimitMiddleware:
@@ -305,6 +493,7 @@ async def request_validation_handler(_request: Request, exc: RequestValidationEr
     ]
     return JSONResponse(status_code=422, content={"error": "Validation Error", "detail": errors})
 
+
 # 支持中英文双引号、单引号、直角引号的成对匹配
 _QUOTE_PATTERN = re.compile(
     r"(?:(?P<author>[\u4e00-\u9fa5]{2,4}?)(?:曾说|说过|说|写过|写道|云|诗云|词云|曾写|的《[^》]+》中写道|的))?"
@@ -326,119 +515,162 @@ class VerifyRequest(BaseModel):
     text: str = Field(min_length=1, max_length=5000)
 
 
-@app.get("/", response_class=HTMLResponse)
-def index():
-    html_path = Path(__file__).parent / "index.html"
-    return html_path.read_text(encoding="utf-8")
+class WebSessionRequest(BaseModel):
+    code: str = Field(min_length=1, max_length=128)
 
 
-@app.get("/healthz")
-def healthz() -> JSONResponse:
-    """轻量健康检查：检查主库/加速库/配额库可用性，不查询大库内容。"""
-    main_db_ready = Path(WORKS_DB_PATH).exists() and Path(POEMS_DB_PATH).exists()
-    quota_ready = QUOTA_DB.exists() or QUOTA_DB.parent.exists()
-    payload = {
-        "status": "ok" if main_db_ready else "degraded",
-        "snapshot": DB_SNAPSHOT_VERSION,
-        "main_db_ready": main_db_ready,
-        "trigram_ready": TRIGRAM_DB_PATH.exists(),
-        "quota_db_ready": quota_ready,
-        "time": datetime.now(timezone.utc).isoformat(),
-    }
-    return JSONResponse(status_code=200 if main_db_ready else 503, content=payload)
-
-
-@app.get("/api/config")
-def public_config() -> dict[str, Any]:
-    """公开的前端配置：购买入口与免费额度。"""
+def _env_unlock_hashes() -> set[str]:
     return {
-        "buy_url": os.getenv("WENWEN_BUY_URL", "https://afdian.com/a/wenwenMCP"),
-        "buy_qr_url": os.getenv("WENWEN_BUY_QR_URL", ""),
-        "free_daily_limit": DAILY_LIMIT,
+        hash_api_key(c.strip().upper())
+        for c in os.getenv("WENWEN_UNLOCK_CODES", "").split(",")
+        if c.strip()
     }
 
 
-@app.post("/api/verify")
-def verify_article(req: VerifyRequest, request: Request = None) -> dict[str, Any]:
-    text = (req.text or "").strip()
-    if not text:
-        return {"status": "error", "message": "请粘贴需要核查的文案内容"}
-    quota_info = None
-    if request is not None:
-        auth_header = (request.headers.get("Authorization") or "").strip()
-        bearer_key = (
-            auth_header[7:].strip()
-            if auth_header.lower().startswith("bearer ")
-            else (request.headers.get("X-API-Key") or "").strip()
+def _is_https_request(request: Request) -> bool:
+    proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+    return proto == "https" or request.url.scheme == "https"
+
+
+def _allowed_hosts(request: Request) -> set[str]:
+    hosts: set[str] = set()
+    req_host = (request.headers.get("host") or request.url.netloc or "").strip().lower()
+    if req_host:
+        hosts.add(req_host)
+    for raw in os.getenv("WENWEN_ALLOWED_ORIGINS", "").split(","):
+        raw = raw.strip()
+        if not raw:
+            continue
+        parsed = urlparse(raw if "://" in raw else f"https://{raw}")
+        if parsed.netloc:
+            hosts.add(parsed.netloc.lower())
+    return hosts
+
+
+def _assert_same_origin(request: Request) -> None:
+    """强校验 Web 专属端点的同源来源，阻断外部脚本直接伪造调用。"""
+    sec_fetch_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
+    if sec_fetch_site and sec_fetch_site not in ("same-origin", "none"):
+        raise HTTPException(status_code=403, detail="仅允许同源网页访问")
+
+    origin = (request.headers.get("origin") or "").strip()
+    referer = (request.headers.get("referer") or "").strip()
+    source_url = origin or referer
+    if not source_url:
+        raise HTTPException(status_code=403, detail="缺少同源请求头（Origin/Referer），REST 调用请使用 /api/verify")
+
+    parsed = urlparse(source_url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise HTTPException(status_code=403, detail="非法的来源地址")
+
+    allowed = _allowed_hosts(request)
+    if parsed.netloc.lower() not in allowed:
+        raise HTTPException(status_code=403, detail="跨源请求已被拒绝")
+
+
+def _render_markdown_page(md_path: Path, page_title: str) -> str:
+    """将法律文本 Markdown 渲染为转义安全的简洁静态 HTML 页面。"""
+    if not md_path.exists():
+        raise HTTPException(status_code=404, detail=f"文档不存在: {md_path.name}")
+    lines = md_path.read_text(encoding="utf-8").splitlines()
+    blocks: list[str] = []
+    in_list = False
+    in_table = False
+
+    def _close_blocks():
+        nonlocal in_list, in_table
+        if in_list:
+            blocks.append("</ul>")
+            in_list = False
+        if in_table:
+            blocks.append("</tbody></table>")
+            in_table = False
+
+    def _inline(text: str) -> str:
+        escaped = html.escape(text)
+        escaped = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", escaped)
+        escaped = re.sub(r"`([^`]+)`", r"<code>\1</code>", escaped)
+        escaped = re.sub(
+            r"&lt;(https?://[^&]+)&gt;",
+            r'<a href="\1" target="_blank" rel="noopener noreferrer">\1</a>',
+            escaped,
         )
-        if bearer_key:
-            key_res = verify_and_consume_api_key(
-                bearer_key, consume=True, rpc_method="rest_api", tool_name="/api/verify"
-            )
-            if not key_res["allowed"]:
-                raise HTTPException(status_code=key_res["code"], detail=key_res["reason"])
-            quota_info = {
-                "allowed": True,
-                "auth_type": "api_key",
-                "owner": key_res["owner"],
-                "daily_used": key_res["daily_used"],
-                "daily_limit": key_res["daily_limit"],
-                "total_used": key_res["total_used"],
-                "total_quota": key_res["total_quota"],
-            }
-        else:
-            valid_codes = {
-                c.strip().upper()
-                for c in os.getenv("WENWEN_UNLOCK_CODES", "").split(",")
-                if c.strip()
-            }
-            unlock_code = (request.headers.get("X-Unlock-Code") or "").strip()
-            web_code = validate_web_code(unlock_code, record_usage=True) if unlock_code else {"allowed": False}
-            web_code_remaining = None
-            if web_code.get("allowed"):
-                code_limit = web_code.get("daily_limit")
-                code_used = web_code.get("today_used")
-                if isinstance(code_limit, int) and code_limit > 0 and isinstance(code_used, int):
-                    web_code_remaining = max(0, code_limit - code_used)
+        return escaped
 
-            if unlock_code and (unlock_code.upper() in valid_codes or web_code.get("allowed")):
-                quota_info = {
-                    "allowed": True,
-                    "unlocked": True,
-                    "auth_type": "web_code",
-                    "code_owner": web_code.get("owner"),
-                    "web_code_remaining": web_code_remaining,
-                    "web_code_daily_limit": web_code.get("daily_limit"),
-                    "remaining": 999,
-                    "limit": 999,
-                }
+    table_header_done = False
+    for raw in lines:
+        s = raw.strip()
+        if not s:
+            _close_blocks()
+            table_header_done = False
+            continue
+        if s.startswith("|") and s.endswith("|"):
+            cells = [c.strip() for c in s.strip("|").split("|")]
+            if all(re.fullmatch(r":?-{2,}:?", c) for c in cells if c):
+                continue
+            if not in_table:
+                _close_blocks()
+                in_table = True
+                table_header_done = False
+                blocks.append("<table><thead><tr>" + "".join(f"<th>{_inline(c)}</th>" for c in cells) + "</tr></thead><tbody>")
+                table_header_done = True
             else:
-                quota_info = check_and_consume(request)
-                reason = web_code.get("reason") if unlock_code else None
-                if unlock_code:
-                    if reason == "daily_limit":
-                        quota_info["web_code_daily_limit"] = True
-                    else:
-                        quota_info["invalid_code"] = True
-                    quota_info["code_reason"] = reason
-                if not quota_info["allowed"]:
-                    if reason == "daily_limit":
-                        detail = (
-                            f"网页月卡今日核查次数已达上限（{web_code.get('daily_limit')}次），"
-                            "明日 0 点恢复；也可点击右下角「💳 购买/升级」升级方案。"
-                        )
-                    elif reason in ("expired", "revoked", "not_found"):
-                        detail = (
-                            f"口令无效或已失效（{reason}），且今日免费核查额度已用完。"
-                            "请点击右下角「💳 购买/升级」获取新口令，或明日 0 点后再试。"
-                        )
-                    else:
-                        detail = (
-                            f"今日免费核查额度（{quota_info['limit']}次）已用完。"
-                            "可点击右下角「💳 购买/升级」获取月卡，或明日 0 点后再试。"
-                        )
-                    raise HTTPException(status_code=429, detail=detail)
+                blocks.append("<tr>" + "".join(f"<td>{_inline(c)}</td>" for c in cells) + "</tr>")
+            continue
 
+        if in_table:
+            _close_blocks()
+            table_header_done = False
+
+        if s.startswith("### "):
+            _close_blocks()
+            blocks.append(f"<h3>{_inline(s[4:])}</h3>")
+        elif s.startswith("## "):
+            _close_blocks()
+            blocks.append(f"<h2>{_inline(s[3:])}</h2>")
+        elif s.startswith("# "):
+            _close_blocks()
+            blocks.append(f"<h1>{_inline(s[2:])}</h1>")
+        elif s.startswith("> "):
+            _close_blocks()
+            blocks.append(f"<blockquote>{_inline(s[2:])}</blockquote>")
+        elif s.startswith("- "):
+            if not in_list:
+                blocks.append("<ul>")
+                in_list = True
+            blocks.append(f"<li>{_inline(s[2:])}</li>")
+        else:
+            _close_blocks()
+            blocks.append(f"<p>{_inline(s)}</p>")
+    _close_blocks()
+
+    body_html = "\n".join(blocks)
+    safe_title = html.escape(page_title)
+    return (
+        "<!DOCTYPE html><html lang='zh-CN'><head><meta charset='UTF-8'>"
+        "<meta name='viewport' content='width=device-width,initial-scale=1.0'>"
+        f"<title>{safe_title} · 问问有文化</title>"
+        "<style>"
+        "body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;"
+        "background:#f5f7fa;color:#1f2937;line-height:1.75;margin:0;padding:24px 16px;}"
+        ".doc{max-width:840px;margin:0 auto;background:#fff;border-radius:10px;padding:28px 32px;"
+        "box-shadow:0 1px 4px rgba(0,0,0,.08);}"
+        "h1{font-size:24px;margin-top:0;border-bottom:1px solid #e5e7eb;padding-bottom:12px;}"
+        "h2{font-size:18px;margin-top:24px;color:#111827;}h3{font-size:15px;margin-top:18px;}"
+        "p,li{font-size:14px;color:#374151;}blockquote{margin:12px 0;padding:10px 14px;"
+        "background:#f9fafb;border-left:4px solid #2563eb;color:#4b5563;font-size:13px;}"
+        "table{width:100%;border-collapse:collapse;margin:14px 0;font-size:13px;}"
+        "th,td{border:1px solid #e5e7eb;padding:8px 10px;text-align:left;}"
+        "th{background:#f9fafb;}code{background:#f3f4f6;padding:1px 5px;border-radius:4px;}"
+        ".back{display:inline-block;margin-bottom:16px;font-size:13px;color:#2563eb;text-decoration:none;}"
+        "</style></head><body><main class='doc'>"
+        "<a class='back' href='/'>← 返回问问有文化引文核查器</a>"
+        f"{body_html}</main></body></html>"
+    )
+
+
+def _run_article_verify(text: str) -> tuple[dict[str, int], list[dict[str, Any]], float]:
+    """抽取文案中的引文并逐条执行确定性核查。"""
     t0 = time.perf_counter()
     extracted: list[tuple[str, str | None]] = []
     seen_quotes = set()
@@ -486,12 +718,349 @@ def verify_article(req: VerifyRequest, request: Request = None) -> dict[str, Any
             "latency_ms": res["meta"]["latency_ms"],
         })
 
+    return stats, results, round((time.perf_counter() - t0) * 1000, 1)
+
+
+@app.get("/", response_class=HTMLResponse)
+def index():
+    html_path = Path(__file__).parent / "index.html"
+    return html_path.read_text(encoding="utf-8")
+
+
+@app.get("/privacy", response_class=HTMLResponse)
+def privacy_page():
+    return _render_markdown_page(Path(ROOT_DIR) / "PRIVACY.md", "隐私政策")
+
+
+@app.get("/terms", response_class=HTMLResponse)
+def terms_page():
+    return _render_markdown_page(Path(ROOT_DIR) / "TERMS.md", "服务条款")
+
+
+@app.get("/healthz")
+def healthz() -> JSONResponse:
+    """轻量健康检查：检查主库/加速库/配额库可用性，不查询大库内容。"""
+    mart_env = os.getenv("WENWEN_MART_DB", "").strip()
+    if mart_env:
+        main_db_ready = Path(mart_env).exists()
+    else:
+        main_db_ready = Path(WORKS_DB_PATH).exists() and Path(POEMS_DB_PATH).exists()
+
+    trigram_env = os.getenv("WENWEN_TRIGRAM_DB", "").strip()
+    trigram_path = Path(trigram_env) if trigram_env else TRIGRAM_DB_PATH
+    quota_ready = QUOTA_DB.exists() or QUOTA_DB.parent.exists()
+    payload = {
+        "status": "ok" if main_db_ready else "degraded",
+        "snapshot": DB_SNAPSHOT_VERSION,
+        "main_db_ready": main_db_ready,
+        "trigram_ready": trigram_path.exists(),
+        "quota_db_ready": quota_ready,
+        "time": datetime.now(timezone.utc).isoformat(),
+    }
+    return JSONResponse(status_code=200 if main_db_ready else 503, content=payload)
+
+
+@app.get("/api/config")
+def public_config() -> dict[str, Any]:
+    """公开的前端配置：购买入口与免费额度。"""
+    return {
+        "buy_url": os.getenv("WENWEN_BUY_URL", "https://afdian.com/a/wenwenMCP"),
+        "buy_qr_url": os.getenv("WENWEN_BUY_QR_URL", ""),
+        "free_daily_limit": DAILY_LIMIT,
+        "web_code_daily_limit": WEB_CODE_DAILY_LIMIT,
+    }
+
+
+def _set_session_cookie(response: Response, token: str, request: Request) -> None:
+    response.set_cookie(
+        key=WEB_SESSION_COOKIE,
+        value=token,
+        max_age=WEB_SESSION_TTL_SECONDS,
+        httponly=True,
+        samesite="strict",
+        secure=_is_https_request(request),
+        path="/",
+    )
+
+
+def _clear_session_cookie(response: Response, request: Request) -> None:
+    response.delete_cookie(
+        key=WEB_SESSION_COOKIE,
+        path="/",
+        httponly=True,
+        samesite="strict",
+        secure=_is_https_request(request),
+    )
+
+
+@app.get("/api/web/session")
+def get_web_session(request: Request, response: Response) -> dict[str, Any]:
+    """只读查询当前浏览器 HttpOnly 会话解锁状态（不激活预制卡、不扣次）。"""
+    token = request.cookies.get(WEB_SESSION_COOKIE, "")
+    session = verify_web_session_token(token)
+    if not session:
+        if token:
+            _clear_session_cookie(response, request)
+        return {"unlocked": False, "free_daily_limit": DAILY_LIMIT}
+
+    if session["kind"] == "env":
+        if session["subject_hash"] in _env_unlock_hashes():
+            return {
+                "unlocked": True,
+                "daily_limit": WEB_CODE_DAILY_LIMIT,
+                "today_used": 0,
+                "remaining": WEB_CODE_DAILY_LIMIT,
+            }
+        _clear_session_cookie(response, request)
+        return {"unlocked": False, "free_daily_limit": DAILY_LIMIT}
+
+    check = validate_web_code_by_hash(session["subject_hash"], record_usage=False)
+    if check.get("allowed"):
+        limit = check.get("daily_limit")
+        used = check.get("today_used") or 0
+        remaining = max(0, limit - used) if isinstance(limit, int) and limit > 0 else None
+        return {
+            "unlocked": True,
+            "daily_limit": limit,
+            "today_used": used,
+            "remaining": remaining,
+            "expires_at": check.get("expires_at"),
+        }
+    if check.get("reason") == "daily_limit":
+        return {
+            "unlocked": False,
+            "reason": "daily_limit",
+            "daily_limit": check.get("daily_limit"),
+            "today_used": check.get("today_used"),
+            "remaining": 0,
+        }
+    _clear_session_cookie(response, request)
+    return {"unlocked": False, "reason": check.get("reason"), "free_daily_limit": DAILY_LIMIT}
+
+
+@app.post("/api/web/session")
+def create_web_session(req: WebSessionRequest, request: Request, response: Response) -> dict[str, Any]:
+    """使用 ww_web_ 口令换取短期 HttpOnly; SameSite=Strict 会话 Cookie（不提前激活预制卡）。"""
+    _assert_same_origin(request)
+    if not WEB_RATE_LIMITER.allow(f"session_login:{get_client_ip(request)}", max_override=10):
+        raise HTTPException(status_code=429, detail="口令校验尝试过于频繁，请 1 分钟后再试。")
+    raw_code = normalize_web_code(req.code)
+    if not raw_code or not re.fullmatch(r"[A-Za-z0-9_-]{8,128}", raw_code):
+        raise HTTPException(status_code=400, detail="口令格式无效，请检查后重试")
+
+    env_hash = hash_api_key(raw_code.upper())
+    if env_hash in _env_unlock_hashes():
+        token = issue_web_session_token(env_hash, kind="env")
+        _set_session_cookie(response, token, request)
+        return {
+            "status": "ok",
+            "unlocked": True,
+            "daily_limit": WEB_CODE_DAILY_LIMIT,
+            "today_used": 0,
+            "remaining": WEB_CODE_DAILY_LIMIT,
+        }
+
+    check = validate_web_code(raw_code, record_usage=False)
+    if not check.get("allowed") and check.get("reason") != "daily_limit":
+        reason = check.get("reason", "not_found")
+        msg_map = {
+            "not_found": "口令不存在，请检查是否粘贴完整",
+            "revoked": "该口令已被吊销",
+            "expired": "该口令已过期，请续费或购买新口令",
+        }
+        raise HTTPException(status_code=401, detail=msg_map.get(reason, f"口令无效（{reason}）"))
+
+    code_hash = hash_api_key(raw_code)
+    token = issue_web_session_token(code_hash, kind="db")
+    _set_session_cookie(response, token, request)
+    limit = check.get("daily_limit")
+    used = check.get("today_used") or 0
+    remaining = max(0, limit - used) if isinstance(limit, int) and limit > 0 else None
+    return {
+        "status": "ok",
+        "unlocked": True,
+        "daily_limit": limit,
+        "today_used": used,
+        "remaining": remaining,
+        "expires_at": check.get("expires_at"),
+    }
+
+
+@app.delete("/api/web/session")
+def delete_web_session(request: Request, response: Response) -> dict[str, Any]:
+    _assert_same_origin(request)
+    _clear_session_cookie(response, request)
+    return {"status": "ok", "unlocked": False}
+
+
+@app.post("/api/web/verify")
+def verify_article_web(req: VerifyRequest, request: Request, response: Response) -> dict[str, Any]:
+    """网页端专属核查入口：强制同源校验 + 6次/分钟限频 + HttpOnly 会话口令（无 code_owner 泄露）。"""
+    _assert_same_origin(request)
+    text = (req.text or "").strip()
+    if not text:
+        return {"status": "error", "message": "请粘贴需要核查的文案内容"}
+
+    token = request.cookies.get(WEB_SESSION_COOKIE, "")
+    session = verify_web_session_token(token)
+    ip = get_client_ip(request)
+    rate_key = f"session:{session['subject_hash']}" if session else f"ip:{ip}"
+    if not WEB_RATE_LIMITER.allow(rate_key):
+        raise HTTPException(
+            status_code=429,
+            detail=f"网页端操作过于频繁（上限 {WEB_RATE_LIMIT_PER_MIN} 次/分钟），请稍后再试。",
+        )
+
+    quota_info: dict[str, Any]
+    session_used = False
+    code_reason: str | None = None
+    code_daily_limit: int | None = None
+
+    if session:
+        if session["kind"] == "env":
+            if session["subject_hash"] in _env_unlock_hashes():
+                session_used = True
+                quota_info = {
+                    "allowed": True,
+                    "unlocked": True,
+                    "auth_type": "web_code",
+                    "web_code_remaining": WEB_CODE_DAILY_LIMIT,
+                    "web_code_daily_limit": WEB_CODE_DAILY_LIMIT,
+                }
+            else:
+                code_reason = "revoked"
+                _clear_session_cookie(response, request)
+        else:
+            web_res = validate_web_code_by_hash(session["subject_hash"], record_usage=True)
+            if web_res.get("allowed"):
+                session_used = True
+                code_limit = web_res.get("daily_limit")
+                code_used = web_res.get("today_used")
+                web_remaining = (
+                    max(0, code_limit - code_used)
+                    if isinstance(code_limit, int) and code_limit > 0 and isinstance(code_used, int)
+                    else None
+                )
+                quota_info = {
+                    "allowed": True,
+                    "unlocked": True,
+                    "auth_type": "web_code",
+                    "web_code_remaining": web_remaining,
+                    "web_code_daily_limit": code_limit,
+                }
+            else:
+                code_reason = web_res.get("reason")
+                code_daily_limit = web_res.get("daily_limit")
+                if code_reason in ("expired", "revoked", "not_found"):
+                    _clear_session_cookie(response, request)
+    elif token:
+        code_reason = "expired"
+        _clear_session_cookie(response, request)
+
+    if not session_used:
+        quota_info = check_and_consume(request)
+        if code_reason:
+            if code_reason == "daily_limit":
+                quota_info["web_code_daily_limit"] = True
+            else:
+                quota_info["invalid_code"] = True
+            quota_info["code_reason"] = code_reason
+        if not quota_info["allowed"]:
+            if code_reason == "daily_limit":
+                detail = (
+                    f"网页月卡今日核查次数已达上限（{code_daily_limit or WEB_CODE_DAILY_LIMIT}次），"
+                    "明日 0 点恢复；也可点击右下角「💳 购买/升级」升级方案。"
+                )
+            elif code_reason in ("expired", "revoked", "not_found"):
+                detail = (
+                    f"口令会话无效或已失效（{code_reason}），且今日免费核查额度已用完。"
+                    "请点击右下角「💳 购买/升级」获取新口令，或明日 0 点后再试。"
+                )
+            else:
+                detail = (
+                    f"今日免费核查额度（{quota_info['limit']}次）已用完。"
+                    "可点击右下角「💳 购买/升级」获取月卡，或明日 0 点后再试。"
+                )
+            raise HTTPException(status_code=429, detail=detail)
+
+    stats, results, total_latency_ms = _run_article_verify(text)
     return {
         "status": "ok",
         "stats": stats,
         "items": results,
         "quota": quota_info,
-        "total_latency_ms": round((time.perf_counter() - t0) * 1000, 1),
+        "total_latency_ms": total_latency_ms,
+    }
+
+
+@app.post("/api/verify")
+def verify_article(req: VerifyRequest, request: Request = None, response: Response = None) -> dict[str, Any]:
+    """REST 核查入口：禁止网页口令（X-Unlock-Code 返回 403），API Key 原子扣次并注入额度响应头。"""
+    if request is not None and (request.headers.get("X-Unlock-Code") or "").strip():
+        raise HTTPException(
+            status_code=403,
+            detail="网页口令仅限网页端使用，REST/MCP 调用请使用 Authorization: Bearer ww_live_... 密钥。",
+        )
+
+    text = (req.text or "").strip()
+    if not text:
+        return {"status": "error", "message": "请粘贴需要核查的文案内容"}
+
+    quota_info = None
+    reserved_api: dict[str, Any] | None = None
+    if request is not None:
+        auth_header = (request.headers.get("Authorization") or "").strip()
+        bearer_key = (
+            auth_header[7:].strip()
+            if auth_header.lower().startswith("bearer ")
+            else (request.headers.get("X-API-Key") or "").strip()
+        )
+        if bearer_key:
+            key_res = reserve_api_key_batch(bearer_key, ["/api/verify"], rpc_method="rest_api")
+            if not key_res["allowed"]:
+                raise HTTPException(status_code=key_res["code"], detail=key_res["reason"])
+            reserved_api = key_res
+            quota_info = {
+                "allowed": True,
+                "auth_type": "api_key",
+                "daily_used": key_res["daily_used"],
+                "daily_limit": key_res["daily_limit"],
+                "total_used": key_res["total_used"],
+                "total_quota": key_res["total_quota"],
+                "remaining_total": key_res["remaining_total"],
+            }
+            if response is not None:
+                for hk, hv in _quota_headers(key_res):
+                    response.headers[hk.decode("latin1")] = hv.decode("latin1")
+        else:
+            quota_info = check_and_consume(request)
+            if not quota_info["allowed"]:
+                detail = (
+                    f"今日免费核查额度（{quota_info['limit']}次）已用完。"
+                    "请配置 Authorization: Bearer ww_live_... 密钥或前往网页端升级。"
+                )
+                raise HTTPException(status_code=429, detail=detail)
+
+    try:
+        stats, results, total_latency_ms = _run_article_verify(text)
+    except Exception:
+        if reserved_api is not None:
+            refund_api_key_batch(
+                reserved_api["key_hash"],
+                1,
+                day=reserved_api.get("day"),
+                rpc_method="rest_api",
+                tool_name="/api/verify",
+                reason="error",
+            )
+        raise
+
+    return {
+        "status": "ok",
+        "stats": stats,
+        "items": results,
+        "quota": quota_info,
+        "total_latency_ms": total_latency_ms,
     }
 
 

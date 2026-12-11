@@ -1,6 +1,6 @@
 # 问问有文化 · Remote MCP 契约 v0.1
 
-> 状态：草案（2026-12-10）。以线上实现为准；变更会更新本文件版本号。
+> 状态：草案 v0.1.1（2026-12-11，方案 A 合规硬隔离版）。以线上实现为准；变更会更新本文件版本号。
 > 端点：`https://wenwen.aeyoome.com/mcp`（Streamable HTTP）
 
 ## 1. 传输与鉴权
@@ -28,8 +28,8 @@
   "data": {},
   "locators": [
     {
-      "db": "works.db",
-      "table": "figures",
+      "db": "wenwen_mart_a.db",
+      "table": "works",
       "record_id": "123",
       "source_label": "《作品》·作者",
       "excerpt": "原文片段"
@@ -38,7 +38,8 @@
   "coverage_warning": ["可选提示"],
   "meta": {
     "query_mode": "deterministic_readonly",
-    "db_snapshot": "2026-12-09",
+    "license_profile": "commercial",
+    "db_snapshot": "2026-12-11",
     "latency_ms": 12.3
   }
 }
@@ -99,31 +100,17 @@
 
 ### 3.3 `get_person_profile`
 
-查询人物权威档案。
+查询历史人物基础档案（公版字段 + Wikidata CC0 生卒校验）。
 
 | 参数 | 类型 | 必填 | 说明 |
 |---|---|---|---|
 | `name` | string | 是 | 人物名 |
 | `dynasty` | string | 否 | 朝代，用于同名消歧 |
-| `figure_id` | int | 否 | 已知人物 ID，优先于 name |
+| `figure_id` | string | 否 | 已知人物 ID，优先于 name |
 
-返回：`canonical_name`、`dynasty`、`zi`、`hao`、`alt_names`、`birth_year`、`death_year`、
-`birthplace`、`office_highest`、`bio`、`works_count`、`poems_count`、`top_works`。
+返回：`figure_id`、`wikidata_id`、`canonical_name`、`dynasty`、`zi`、`hao`、`alt_names`、`birth_year`、`death_year`、`birthplace`、`bio`、`works_count`、`poems_count`、`top_works`。
 
-### 3.4 `search_shiji_events`
-
-检索《史记》事件。
-
-| 参数 | 类型 | 必填 | 说明 |
-|---|---|---|---|
-| `keyword` | string | 是 | 事件名、描述或原文关键词 |
-| `chapter_title` | string | 否 | 章节名过滤 |
-| `limit` | int | 否 | 1–20，默认 10 |
-
-返回：`event_id`、`shiji_id`、`name`、`year`、`era`、`chapter_id`、`chapter_title`、
-`summary`、`original_excerpt`。
-
-### 3.5 `check_entity_ambiguity`
+### 3.4 `check_entity_ambiguity`
 
 对同名/同字号人物消歧。
 
@@ -132,8 +119,7 @@
 | `name` | string | 是 | 人物名、字或号 |
 | `limit` | int | 否 | 1–15，默认 5 |
 
-返回 `data.is_ambiguous` 与 `data.candidates[]`（含 `figure_id`、`cbdb_id`、`name`、`dynasty`、
-`birth_year`、`death_year`、`zi`、`hao`、`total_works`）。
+返回 `data.is_ambiguous` 与 `data.candidates[]`（含 `figure_id`、`wikidata_id`、`name`、`dynasty`、`birth_year`、`death_year`、`zi`、`hao`、`total_works`）。
 
 ## 4. HTTP 错误码
 

@@ -64,12 +64,15 @@
   .site-footer .support-link { color: #b45309; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
   .site-footer .support-link:hover { color: #92400e; }
   .site-footer .footer-note { margin-top: 6px; font-size: 12px; color: #9ca3af; }
+  .site-footer .legal-links { margin-top: 8px; font-size: 12px; color: #9ca3af; }
+  .site-footer .legal-links a { color: #6b7280; text-decoration: underline; margin: 0 6px; }
+  .site-footer .legal-links a:hover { color: #1f2937; }
 </style>
 </head>
 <body>
 <header>
   <h1>问问有文化 · 古诗文引文核查器</h1>
-  <span>只读确定性引擎 · 120万篇作品/诗词库</span>
+  <span>只读确定性引擎 · 60万+去重公版古诗文库</span>
 </header>
 <div class="container">
   <div class="panel">
@@ -104,6 +107,9 @@
 <footer class="site-footer">
   <p>支持与赞助：<a class="support-link" href="https://afdian.com/a/wenwenMCP" target="_blank" rel="noopener noreferrer">爱发电 · 问问有文化（获取云端 API 额度）</a></p>
   <p class="footer-note">网页核查每日有免费额度；MCP / REST API 次卡与网页月卡可通过爱发电获取。</p>
+  <p class="legal-links">
+    <a href="/terms" target="_blank" rel="noopener">服务条款</a>·<a href="/privacy" target="_blank" rel="noopener">隐私政策</a>
+  </p>
 </footer>
 
 <script>
@@ -148,11 +154,12 @@ async function runVerify() {
   if (!text) return alert('请先输入或粘贴文案');
   const btn = document.getElementById('verifyBtn');
   btn.disabled = true;
-  btn.innerText = '正在核查 120 万篇古籍库...';
+  btn.innerText = '正在核查古诗文底库...';
 
   try {
-    const resp = await fetch('/api/verify', {
+    const resp = await fetch('/api/web/verify', {
       method: 'POST',
+      credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text })
     });
@@ -230,11 +237,11 @@ async function runVerify() {
 <div id="ww-modal-mask" class="ww-modal-mask">
   <div class="ww-modal" role="dialog" aria-modal="true" aria-labelledby="ww-modal-title">
     <h3 id="ww-modal-title">口令解锁</h3>
-    <p id="ww-modal-desc">输入购买后获得的口令，可解锁网页端每日 50 次核查。</p>
+    <p id="ww-modal-desc">输入购买后获得的口令，可解锁网页端每日 50 次核查（采用 HttpOnly 安全会话，不保存明文口令）。</p>
     <input id="ww-modal-input" type="text" placeholder="粘贴你的口令，例如 ww_web_..." autocomplete="off">
     <div class="row">
-      <button id="ww-modal-save" class="btn-primary">保存口令</button>
-      <button id="ww-modal-clear" class="close-btn">清除</button>
+      <button id="ww-modal-save" class="btn-primary">解锁会话</button>
+      <button id="ww-modal-clear" class="close-btn">退出解锁</button>
     </div>
     <a id="ww-modal-buy" class="ww-buy-link" href="#" target="_blank" rel="noopener">💳 购买月卡 / 次卡</a>
     <img id="ww-modal-qr" class="ww-qr" alt="购买二维码">
@@ -245,7 +252,10 @@ async function runVerify() {
 (function(){
   const _f = window.fetch;
   let lastData = null;
-  const WW_CONFIG = { buy_url: '', buy_qr_url: '' };
+  const WW_CONFIG = { buy_url: '', buy_qr_url: '', web_code_daily_limit: 50 };
+
+  // 主动清理早期版本可能残留在 localStorage 的明文口令
+  try { localStorage.removeItem('ww_unlock_code'); } catch (e) {}
 
   function withUtm(url) {
     if (!url) return '';
@@ -270,6 +280,20 @@ async function runVerify() {
     return /^[A-Za-z0-9_-]{8,128}$/.test(value);
   }
 
+  function renderSessionBadge(info) {
+    const qEl = document.getElementById('ww-quota');
+    if (!qEl || !info) return;
+    if (info.unlocked) {
+      qEl.style.display = 'inline-block';
+      qEl.textContent = (info.remaining != null)
+        ? `🔓 口令已解锁（今日剩余 ${info.remaining} 次）`
+        : '🔓 口令已解锁';
+    } else if (info.reason === 'daily_limit') {
+      qEl.style.display = 'inline-block';
+      qEl.textContent = '月卡今日已达上限';
+    }
+  }
+
   function openUnlockModal(reason, detail) {
     const mask = document.getElementById('ww-modal-mask');
     if (!mask) return;
@@ -278,13 +302,14 @@ async function runVerify() {
     const input = document.getElementById('ww-modal-input');
     if (reason === 'quota') {
       const limitHit = detail && detail.indexOf('月卡今日核查次数已达上限') >= 0;
-      title.textContent = limitHit ? '网页月卡今日已达上限' : '今日免费额度已用完';
-      desc.textContent = detail || '购买网页月卡可解锁每日 50 次核查，或明日 0 点后再试。已有口令请在下方输入。';
+      const rateHit = detail && detail.indexOf('操作过于频繁') >= 0;
+      title.textContent = rateHit ? '操作过于频繁' : (limitHit ? '网页月卡今日已达上限' : '今日免费额度已用完');
+      desc.textContent = detail || `购买网页月卡可解锁每日 ${WW_CONFIG.web_code_daily_limit} 次核查，或明日 0 点后再试。已有口令请在下方输入。`;
     } else {
       title.textContent = '口令解锁';
-      desc.textContent = detail || '输入购买后获得的口令，可解锁网页端每日 50 次核查。';
+      desc.textContent = detail || `输入购买后获得的口令，可解锁网页端每日 ${WW_CONFIG.web_code_daily_limit} 次核查（采用 HttpOnly 安全会话）。`;
     }
-    input.value = localStorage.getItem('ww_unlock_code') || '';
+    input.value = '';
     mask.classList.add('show');
     setTimeout(function(){ input.focus(); }, 50);
   }
@@ -298,6 +323,7 @@ async function runVerify() {
     if (!cfg) return;
     WW_CONFIG.buy_url = safeHttpUrl(cfg.buy_url || '');
     WW_CONFIG.buy_qr_url = safeHttpUrl(cfg.buy_qr_url || '');
+    if (cfg.web_code_daily_limit) WW_CONFIG.web_code_daily_limit = cfg.web_code_daily_limit;
     const buyBtn = document.getElementById('ww-buy-btn');
     const modalBuy = document.getElementById('ww-modal-buy');
     if (WW_CONFIG.buy_url) {
@@ -310,35 +336,25 @@ async function runVerify() {
     }
   }).catch(function(){});
 
+  fetch('/api/web/session', { credentials: 'same-origin' })
+    .then(function(r){ return r.ok ? r.json() : null; })
+    .then(renderSessionBadge)
+    .catch(function(){});
+
   window.fetch = async function(input, init){
     const url = String(input);
-    if (url.includes('/api/verify')) {
-      init = Object.assign({}, init);
-      const headers = new Headers(init.headers || {});
-      const code = localStorage.getItem('ww_unlock_code');
-      if (code && isValidCode(code)) {
-        headers.set('X-Unlock-Code', code);
-      } else if (code) {
-        localStorage.removeItem('ww_unlock_code');
-      }
-      init.headers = headers;
-    }
     const res = await _f.call(this, input, init);
-    if (url.includes('/api/verify')) {
+    if (url.includes('/api/web/verify')) {
       const c = res.clone();
       if (res.status === 429) {
         const e = await c.json().catch(()=> ({}));
         const detail = formatDetail(e.detail) || '';
-        if (/口令无效|已过期|已吊销|额度上限/.test(detail)) {
-          localStorage.removeItem('ww_unlock_code');
-        }
         openUnlockModal('quota', detail);
       } else if (res.ok) {
         lastData = await c.json();
         const q = lastData.quota, qEl = document.getElementById('ww-quota'), btn = document.getElementById('ww-copy-btn');
         if (q && q.invalid_code) {
-          localStorage.removeItem('ww_unlock_code');
-          alert('解锁口令无效或已过期，已自动清除，当前按每日免费额度计次。');
+          alert('解锁会话已失效或口令已过期，已自动回落到今日免费额度。');
         }
         if (q && qEl) {
           qEl.style.display = 'inline-block';
@@ -366,7 +382,7 @@ async function runVerify() {
     };
   }
 
-  document.getElementById('ww-modal-save').onclick = function(){
+  document.getElementById('ww-modal-save').onclick = async function(){
     const input = document.getElementById('ww-modal-input');
     const val = (input.value || '').trim();
     if (!val) { alert('请先输入口令。'); return; }
@@ -374,15 +390,36 @@ async function runVerify() {
       alert('口令只能包含字母、数字、下划线和短横线（8–128 位），请重新粘贴。');
       return;
     }
-    localStorage.setItem('ww_unlock_code', val);
-    closeUnlockModal();
-    alert('口令已保存，下次核查自动生效。');
+    try {
+      const resp = await _f.call(window, '/api/web/session', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: val })
+      });
+      const body = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        alert(formatDetail(body.detail) || `解锁失败（HTTP ${resp.status}）`);
+        return;
+      }
+      renderSessionBadge(body);
+      input.value = '';
+      closeUnlockModal();
+      alert('口令会话已开启，本次核查自动生效。');
+    } catch (e) {
+      alert('网络错误，请稍后重试。');
+    }
   };
 
-  document.getElementById('ww-modal-clear').onclick = function(){
-    localStorage.removeItem('ww_unlock_code');
+  document.getElementById('ww-modal-clear').onclick = async function(){
+    try {
+      await _f.call(window, '/api/web/session', { method: 'DELETE', credentials: 'same-origin' });
+    } catch (e) {}
     document.getElementById('ww-modal-input').value = '';
-    alert('已清除本地口令。');
+    const qEl = document.getElementById('ww-quota');
+    if (qEl) { qEl.textContent = ''; qEl.style.display = 'none'; }
+    closeUnlockModal();
+    alert('已退出当前解锁会话。');
   };
 
   document.getElementById('ww-modal-mask').addEventListener('click', function(e){

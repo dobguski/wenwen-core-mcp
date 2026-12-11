@@ -8,9 +8,23 @@ from dotenv import load_dotenv
 
 load_dotenv(Path(__file__).resolve().parents[2] / "config" / ".env")
 
-WORKS_DB_PATH = os.getenv("WORKS_DB_PATH", r"E:\AI探索学习\timeline\data\works.db")
-POEMS_DB_PATH = os.getenv("POEMS_DB_PATH", r"E:\AI探索学习\timeline\data\poetry\poems.db")
-DB_SNAPSHOT_VERSION = os.getenv("DB_SNAPSHOT_VERSION", "2026-12-09")
+MART_DB_PATH = os.getenv("WENWEN_MART_DB", "").strip()
+_LEGACY_WORKS_DB = os.getenv("WORKS_DB_PATH", r"E:\AI探索学习\timeline\data\works.db")
+_LEGACY_POEMS_DB = os.getenv("POEMS_DB_PATH", r"E:\AI探索学习\timeline\data\poetry\poems.db")
+
+# 启用商业单库 Mart-A 时，同时兼容外部仅检查 WORKS_DB_PATH / POEMS_DB_PATH 的健康探针
+WORKS_DB_PATH = MART_DB_PATH if MART_DB_PATH else _LEGACY_WORKS_DB
+POEMS_DB_PATH = MART_DB_PATH if MART_DB_PATH else _LEGACY_POEMS_DB
+DB_SNAPSHOT_VERSION = os.getenv("DB_SNAPSHOT_VERSION", "2026-12-11")
+
+
+def is_mart_mode() -> bool:
+    """是否已切换到单一商业数据集市 Mart-A（WENWEN_MART_DB）。"""
+    return bool(MART_DB_PATH)
+
+
+def active_db_label() -> str:
+    return Path(WORKS_DB_PATH).name if WORKS_DB_PATH else "works.db"
 
 
 @contextmanager
@@ -44,6 +58,7 @@ def make_response(
         "coverage_warning": warnings,
         "meta": {
             "query_mode": "deterministic_readonly",
+            "license_profile": "commercial" if is_mart_mode() else "legacy_readonly",
             "db_snapshot": DB_SNAPSHOT_VERSION,
             "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
         },
