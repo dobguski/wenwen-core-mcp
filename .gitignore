@@ -39,6 +39,9 @@ _过程资产/
 # ===== 内部工具配置与运维手册 =====
 .claude/
 docs/INTERNAL_OPS.md
+docs/任务派工单*.md
+docs/问问有文化_V3*.md
+config/privacy_denylist.txt
 
 # ===== 编辑器 / 系统 =====
 .vscode/

@@ -113,6 +113,16 @@ curl -X POST https://wenwen.aeyoome.com/api/verify \
 
 > 提示：`/api/verify` 支持一次提交长文，服务会自动识别引号内的诗句及其前文中的作者，逐条返回核查结果。
 
+### 5. 查询剩余额度
+
+```bash
+curl https://wenwen.aeyoome.com/api/quota \
+  -H "Authorization: Bearer YOUR_API_KEY"
+```
+
+返回 `daily_used` / `daily_limit` / `total_used` / `total_quota` / `remaining_total`，**不扣次**。
+MCP 客户端不会自动展示额度，建议在批量调用前后各查一次。
+
 ---
 
 ## 四、体验与商业授权
@@ -124,7 +134,7 @@ curl -X POST https://wenwen.aeyoome.com/api/verify \
 | **MCP 开发者次卡包** | AI 应用、Agent、插件开发者 | 专属 `ww_live_...` 密钥；MCP + REST API 双端通用；次数永久有效 | ¥19.9 / 1,000 次 · ¥69 / 5,000 次 |
 | **专业版 / 团队定制** | 内容平台、出版机构、企业内训 | 每日 2,000 次高并发配额 + 专属支持 | ¥199 / 月起 |
 
-**购买与咨询：** [替换为你的爱发电/面包多或微信联系方式]
+**购买与咨询：** 打开 <https://wenwen.aeyoome.com>，点击右下角「💳 购买/升级」；MCP 次卡与团队方案也从该入口获取。
 
 **计费说明：** MCP 握手（`initialize`）与工具列表拉取（`tools/list`）免费、不扣次；仅实际调用工具（`tools/call`）时扣减 1 次额度。REST API `/api/verify` 每次请求扣减 1 次（无论文中有无可核查引文）。
 
@@ -137,6 +147,9 @@ curl -X POST https://wenwen.aeyoome.com/api/verify \
 - 人物档案数据部分来自 **哈佛大学中国历代人物传记资料库（CBDB, China Biographical Database Project）** 的开放数据，谨致谢意。CBDB 数据按其原始许可使用。
 - 诗词、古籍原文的著作权状态依各自来源而定；本项目仅提供检索与比对能力，不对引文的最终使用授权负责。
 
+**许可证：** 源代码采用 **Apache-2.0**（见 [LICENSE](LICENSE)）；底层数据与托管服务不在许可范围内（见 [NOTICE](NOTICE)）。
+服务条款与隐私政策见 [TERMS.md](TERMS.md) / [PRIVACY.md](PRIVACY.md)——两者为上线模板，正式使用前需替换占位符并由运营方法务复核。
+
 ---
 
 ## 本地开发（可选）
@@ -146,14 +159,24 @@ python -m venv .venv
 .venv\Scripts\activate        # Windows
 pip install -r requirements.txt
 
-# 配置数据库路径与解锁口令
+# 配置数据库路径、时区与购买入口
 copy config\.env.example config\.env
 uvicorn src.verify_api.app:app --reload --port 8000
 ```
 
 数据库路径通过 `config/.env` 中的 `WORKS_DB_PATH` / `POEMS_DB_PATH` 指定；`data/quote_trigram.db` 为可选的三字索引加速库。
+网页端购买入口由 `WENWEN_BUY_URL` / `WENWEN_BUY_QR_URL` 注入；未配置时只显示口令输入框。
 
----
+> **注意**：本仓库**不包含数据库文件**。克隆后若没有自备数据快照，`verify_quote` 等工具无法运行；
+> 可以直接使用托管端点 `https://wenwen.aeyoome.com/mcp`，或向项目方申请数据授权。
+
+提交或公开前建议运行隐私红线检查：
+
+```bash
+# 复制示例并按需填入真实 IP / 密钥前缀 / 口令
+copy config\privacy_denylist.example.txt config\privacy_denylist.txt
+python scripts/privacy_check.py
+```
 
 ---
 

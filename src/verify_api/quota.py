@@ -2,12 +2,32 @@ import hashlib
 import os
 import secrets
 import sqlite3
-from datetime import date, datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
+
 from fastapi import Request
 
-QUOTA_DB = Path(__file__).resolve().parents[2] / "data" / "quota.db"
-DAILY_LIMIT = int(os.getenv("WENWEN_DAILY_LIMIT", "5"))
+QUOTA_DB = Path(
+    os.getenv(
+        "WENWEN_QUOTA_DB",
+        str(Path(__file__).resolve().parents[2] / "data" / "quota.db"),
+    )
+)
+try:
+    DAILY_LIMIT = int(os.getenv("WENWEN_DAILY_LIMIT", "5"))
+except ValueError:
+    DAILY_LIMIT = 5
+try:
+    WENWEN_TZ = ZoneInfo(os.getenv("WENWEN_TZ", "Asia/Shanghai"))
+except Exception:
+    # 缺少 tzdata 时回退到固定 UTC+8（中国无夏令时），避免静默漂移到 UTC
+    WENWEN_TZ = timezone(timedelta(hours=8))
+
+
+def _today() -> str:
+    """按业务时区返回日期，避免服务器 UTC 导致「次日 0 点」漂移。"""
+    return datetime.now(WENWEN_TZ).date().isoformat()
 
 
 def _conn():
@@ -59,6 +79,29 @@ def _init_db():
             )
             """
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS web_codes (
+                code_hash TEXT PRIMARY KEY,
+                code_prefix TEXT NOT NULL,
+                owner TEXT NOT NULL,
+                expires_at TEXT,
+                is_active INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL,
+                last_used_at TEXT
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS web_code_usage (
+                day TEXT NOT NULL,
+                code_hash TEXT NOT NULL,
+                count INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (day, code_hash)
+            )
+            """
+        )
         conn.commit()
 
 
@@ -71,16 +114,90 @@ def generate_api_key() -> tuple[str, str, str]:
     return raw_key, hash_api_key(raw_key), f"{raw_key[:14]}..."
 
 
+def generate_web_code() -> tuple[str, str, str]:
+    """生成网页月卡口令：ww_web_ + 16 位大写十六进制。"""
+    raw_key = f"ww_web_{secrets.token_hex(8).upper()}"
+    return raw_key, hash_api_key(raw_key), f"{raw_key[:14]}..."
+
+
+def _parse_expiry(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
+def validate_web_code(raw_code: str, record_usage: bool = False) -> dict:
+    """校验网页月卡口令；record_usage=True 时累加当日用量并记录最后使用时间。"""
+    _init_db()
+    code = (raw_code or "").strip()
+    if not code:
+        return {"allowed": False, "reason": "empty"}
+
+    code_hash = hash_api_key(code)
+    now = datetime.now(timezone.utc)
+    today = _today()
+
+    with _conn() as conn:
+        row = conn.execute("SELECT * FROM web_codes WHERE code_hash = ?", (code_hash,)).fetchone()
+        if not row:
+            return {"allowed": False, "reason": "not_found"}
+        if not row["is_active"]:
+            return {"allowed": False, "reason": "revoked"}
+
+        expiry = _parse_expiry(row["expires_at"])
+        if row["expires_at"] and expiry is None:
+            return {"allowed": False, "reason": "invalid_expiry"}
+        if expiry is not None and expiry <= now:
+            return {"allowed": False, "reason": "expired"}
+
+        today_used = None
+        if record_usage:
+            conn.execute(
+                """
+                INSERT INTO web_code_usage(day, code_hash, count) VALUES(?,?,1)
+                ON CONFLICT(day, code_hash) DO UPDATE SET count = count + 1
+                """,
+                (today, code_hash),
+            )
+            conn.execute(
+                "UPDATE web_codes SET last_used_at = ? WHERE code_hash = ?",
+                (now.isoformat(), code_hash),
+            )
+            conn.commit()
+            usage_row = conn.execute(
+                "SELECT count FROM web_code_usage WHERE day = ? AND code_hash = ?",
+                (today, code_hash),
+            ).fetchone()
+            today_used = usage_row["count"] if usage_row else None
+
+    return {
+        "allowed": True,
+        "owner": row["owner"],
+        "expires_at": row["expires_at"],
+        "today_used": today_used,
+    }
+
+
 def get_client_ip(request: Request) -> str:
-    xff = request.headers.get("x-forwarded-for")
+    """优先 X-Real-IP；否则取 X-Forwarded-For 的最后一跳（可信代理写入）。"""
+    x_real_ip = (request.headers.get("x-real-ip") or "").strip()
+    if x_real_ip:
+        return x_real_ip
+    xff = request.headers.get("x-forwarded-for") or ""
     if xff:
-        return xff.split(",")[0].strip()
-    return request.headers.get("x-real-ip") or (request.client.host if request.client else "unknown")
+        return xff.split(",")[-1].strip()
+    return request.client.host if request.client else "unknown"
 
 
 def check_and_consume(request: Request) -> dict:
     _init_db()
-    today, ip = date.today().isoformat(), get_client_ip(request)
+    today, ip = _today(), get_client_ip(request)
     with _conn() as conn:
         row = conn.execute("SELECT count FROM ip_quota WHERE day=? AND ip=?", (today, ip)).fetchone()
         used = row["count"] if row else 0
@@ -102,7 +219,7 @@ def verify_and_consume_api_key(raw_key: str, consume: bool = False, rpc_method: 
         return {"allowed": False, "code": 401, "reason": "无效或缺失 Bearer API Key"}
 
     k_hash = hash_api_key(raw_key)
-    today = date.today().isoformat()
+    today = _today()
     now_iso = datetime.now(timezone.utc).isoformat()
 
     with _conn() as conn:

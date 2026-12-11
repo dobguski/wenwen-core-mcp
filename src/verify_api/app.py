@@ -1,4 +1,5 @@
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 import inspect
 import json
 import os
@@ -9,16 +10,23 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 ROOT_DIR = str(Path(__file__).resolve().parents[2])
 if ROOT_DIR not in sys.path:
     sys.path.insert(0, ROOT_DIR)
 
-from src.core.quotes import verify_quote
+from src.core.db import DB_SNAPSHOT_VERSION
+from src.core.quotes import TRIGRAM_DB_PATH, verify_quote
 from src.mcp_server.server import mcp as mcp_server
-from src.verify_api.quota import check_and_consume, verify_and_consume_api_key
+from src.verify_api.quota import (
+    DAILY_LIMIT,
+    check_and_consume,
+    validate_web_code,
+    verify_and_consume_api_key,
+)
 
 
 def _build_mcp_http_app():
@@ -148,8 +156,52 @@ class MCPAuthMiddleware:
         await self.app(scope, receive, send)
 
 
+try:
+    MAX_BODY_BYTES = int(os.getenv("WENWEN_MAX_BODY_BYTES", "262144"))
+except ValueError:
+    MAX_BODY_BYTES = 262144
+
+
+class BodyLimitMiddleware:
+    """拒绝超过上限的 POST 请求体，避免长文拖垮查询。"""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") == "http" and scope.get("method", "").upper() == "POST":
+            headers = {
+                k.decode("latin1").lower(): v.decode("latin1")
+                for k, v in scope.get("headers", [])
+            }
+            content_length = headers.get("content-length", "")
+            if content_length.isdigit() and int(content_length) > MAX_BODY_BYTES:
+                resp = JSONResponse(
+                    status_code=413,
+                    content={
+                        "error": "Payload Too Large",
+                        "message": f"请求体超过 {MAX_BODY_BYTES} 字节上限",
+                    },
+                )
+                await resp(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
 app = FastAPI(title="问问有文化 - 古诗文引文核查器", lifespan=lifespan)
 app.add_middleware(MCPAuthMiddleware)
+# 最后添加的中间件位于最外层，确保超大请求在鉴权/解析之前被拒绝
+app.add_middleware(BodyLimitMiddleware)
+
+
+@app.exception_handler(RequestValidationError)
+async def request_validation_handler(_request: Request, exc: RequestValidationError):
+    """校验失败时不回显整段输入，避免大响应与内容泄露。"""
+    errors = [
+        {k: v for k, v in err.items() if k not in ("input", "ctx", "url")}
+        for err in exc.errors()
+    ]
+    return JSONResponse(status_code=422, content={"error": "Validation Error", "detail": errors})
 
 # 支持中英文双引号、单引号、直角引号的成对匹配
 _QUOTE_PATTERN = re.compile(
@@ -165,16 +217,38 @@ _QUOTE_PATTERN = re.compile(
 )
 
 _STOP_AUTHORS = {"有人", "古人", "俗话", "成语", "诗句", "名言", "曾经", "写道", "其中", "所谓"}
+MAX_QUOTES_PER_REQUEST = 20
 
 
 class VerifyRequest(BaseModel):
-    text: str
+    text: str = Field(min_length=1, max_length=5000)
 
 
 @app.get("/", response_class=HTMLResponse)
 def index():
     html_path = Path(__file__).parent / "index.html"
     return html_path.read_text(encoding="utf-8")
+
+
+@app.get("/healthz")
+def healthz() -> dict[str, Any]:
+    """轻量健康检查：只查进程与关键文件，不查询大库。"""
+    return {
+        "status": "ok",
+        "snapshot": DB_SNAPSHOT_VERSION,
+        "trigram_ready": TRIGRAM_DB_PATH.exists(),
+        "time": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+@app.get("/api/config")
+def public_config() -> dict[str, Any]:
+    """公开的前端配置：购买入口与免费额度。"""
+    return {
+        "buy_url": os.getenv("WENWEN_BUY_URL", ""),
+        "buy_qr_url": os.getenv("WENWEN_BUY_QR_URL", ""),
+        "free_daily_limit": DAILY_LIMIT,
+    }
 
 
 @app.post("/api/verify")
@@ -208,9 +282,17 @@ def verify_article(req: VerifyRequest, request: Request = None) -> dict[str, Any
                 for c in os.getenv("WENWEN_UNLOCK_CODES", "").split(",")
                 if c.strip()
             }
-            unlock_code = (request.headers.get("X-Unlock-Code") or "").strip().upper()
-            if unlock_code and unlock_code in valid_codes:
-                quota_info = {"allowed": True, "unlocked": True, "remaining": 999, "limit": 999}
+            unlock_code = (request.headers.get("X-Unlock-Code") or "").strip()
+            web_code = validate_web_code(unlock_code, record_usage=True) if unlock_code else {"allowed": False}
+            if unlock_code and (unlock_code.upper() in valid_codes or web_code.get("allowed")):
+                quota_info = {
+                    "allowed": True,
+                    "unlocked": True,
+                    "auth_type": "web_code",
+                    "code_owner": web_code.get("owner"),
+                    "remaining": 999,
+                    "limit": 999,
+                }
             else:
                 quota_info = check_and_consume(request)
                 if unlock_code:
@@ -218,7 +300,10 @@ def verify_article(req: VerifyRequest, request: Request = None) -> dict[str, Any
                 if not quota_info["allowed"]:
                     raise HTTPException(
                         status_code=429,
-                        detail=f"今日免费核查额度（{quota_info['limit']}次）已用完，请点击右下角「🔑 口令解锁」或明日 0 点再试。",
+                        detail=(
+                            f"今日免费核查额度（{quota_info['limit']}次）已用完。"
+                            "可点击右下角「💳 购买/升级」获取月卡，或明日 0 点后再试。"
+                        ),
                     )
 
     t0 = time.perf_counter()
@@ -230,6 +315,8 @@ def verify_article(req: VerifyRequest, request: Request = None) -> dict[str, Any
     seen_quotes = set()
 
     for m in _QUOTE_PATTERN.finditer(text):
+        if len(extracted) >= MAX_QUOTES_PER_REQUEST:
+            break
         quote = next((m.group(k) for k in ("q1", "q2", "q3", "q4", "q5", "q6") if m.group(k)), "").strip()
         if not quote or quote in seen_quotes:
             continue
@@ -276,6 +363,33 @@ def verify_article(req: VerifyRequest, request: Request = None) -> dict[str, Any
         "items": results,
         "quota": quota_info,
         "total_latency_ms": round((time.perf_counter() - t0) * 1000, 1),
+    }
+
+
+@app.get("/api/quota")
+def api_quota(request: Request) -> dict[str, Any]:
+    """查询 API Key 剩余额度，不扣次。"""
+    auth_header = (request.headers.get("Authorization") or "").strip()
+    raw_key = (
+        auth_header[7:].strip()
+        if auth_header.lower().startswith("bearer ")
+        else (request.headers.get("X-API-Key") or "").strip()
+    )
+    if not raw_key:
+        raise HTTPException(status_code=401, detail="缺少 Bearer API Key 或 X-API-Key")
+
+    res = verify_and_consume_api_key(raw_key, consume=False, rpc_method="rest_quota")
+    if not res["allowed"]:
+        raise HTTPException(status_code=res["code"], detail=res["reason"])
+
+    total_quota = res["total_quota"]
+    return {
+        "owner": res["owner"],
+        "daily_used": res["daily_used"],
+        "daily_limit": res["daily_limit"],
+        "total_used": res["total_used"],
+        "total_quota": total_quota,
+        "remaining_total": None if total_quota < 0 else max(0, total_quota - res["total_used"]),
     }
 
 

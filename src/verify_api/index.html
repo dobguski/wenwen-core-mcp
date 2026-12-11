@@ -46,6 +46,24 @@
   .diff-add { background: #d1fae5; color: #047857; font-weight: 600; padding: 0 3px; border-radius: 3px; }
   .locator { margin-top: 8px; font-size: 12px; color: #6b7280; background: #f9fafb; padding: 6px 10px; border-radius: 4px; }
   .empty { text-align: center; color: #9ca3af; padding: 80px 20px; font-size: 14px; }
+  .ww-modal-mask { position: fixed; inset: 0; background: rgba(17,24,39,.45); display: none; align-items: center; justify-content: center; z-index: 10000; padding: 20px; }
+  .ww-modal-mask.show { display: flex; }
+  .ww-modal { background: #fff; border-radius: 12px; width: 100%; max-width: 420px; padding: 22px; box-shadow: 0 20px 50px rgba(0,0,0,.25); }
+  .ww-modal h3 { font-size: 17px; margin-bottom: 8px; }
+  .ww-modal p { font-size: 13px; color: #4b5563; line-height: 1.7; margin-bottom: 12px; }
+  .ww-modal input { width: 100%; border: 1px solid #d1d5db; border-radius: 8px; padding: 10px 12px; font-size: 14px; margin-bottom: 12px; outline: none; }
+  .ww-modal input:focus { border-color: #0f766e; box-shadow: 0 0 0 3px rgba(15,118,110,.12); }
+  .ww-modal .row { display: flex; gap: 8px; }
+  .ww-modal .row button { flex: 1; }
+  .ww-buy-link { display: none; text-align: center; background: #0f766e; color: #fff; text-decoration: none; padding: 11px 12px; border-radius: 8px; font-size: 14px; font-weight: 600; margin-top: 10px; }
+  .ww-buy-link:hover { background: #115e59; }
+  .ww-qr { display: none; width: 160px; height: 160px; margin: 12px auto 0; object-fit: contain; }
+  .ww-modal .hint { font-size: 12px; color: #6b7280; margin-top: 10px; line-height: 1.6; }
+  .ww-modal .close-btn { background: #f3f4f6; color: #374151; }
+  .site-footer { max-width: 1200px; margin: 8px auto 28px; padding: 18px 20px; text-align: center; font-size: 13px; color: #6b7280; }
+  .site-footer .support-link { color: #b45309; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+  .site-footer .support-link:hover { color: #92400e; }
+  .site-footer .footer-note { margin-top: 6px; font-size: 12px; color: #9ca3af; }
 </style>
 </head>
 <body>
@@ -83,6 +101,11 @@
   </div>
 </div>
 
+<footer class="site-footer">
+  <p>支持与赞助：<a class="support-link" href="https://afdian.com/a/wenwenMCP" target="_blank" rel="noopener noreferrer">爱发电 · 问问有文化（获取云端 API 额度）</a></p>
+  <p class="footer-note">网页核查每日有免费额度；MCP / REST API 次卡与网页月卡可通过爱发电获取。</p>
+</footer>
+
 <script>
 function fillSample() {
   document.getElementById('inputText').value =
@@ -112,8 +135,13 @@ async function runVerify() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text })
     });
-    const data = await resp.json();
-    if (data.status !== 'ok') { alert(data.message); return; }
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      if (resp.status === 429) return; // 购买弹窗已由 fetch 包装器打开
+      alert(data.message || data.detail || `请求失败（HTTP ${resp.status}）`);
+      return;
+    }
+    if (data.status !== 'ok') { alert(data.message || '核查失败'); return; }
 
     document.getElementById('sExact').innerText = data.stats.exact;
     document.getElementById('sFuzzy').innerText = data.stats.fuzzy_diff;
@@ -171,13 +199,76 @@ async function runVerify() {
 
 <div id="ww-toolbar" style="position:fixed;right:20px;bottom:20px;z-index:9999;display:flex;gap:8px;align-items:center;">
   <span id="ww-quota" style="background:#1e293b;color:#f8fafc;padding:8px 12px;border-radius:8px;font-size:13px;display:none;"></span>
+  <button id="ww-buy-btn" style="display:none;background:#b45309;color:#fff;border:none;padding:9px 12px;border-radius:8px;font-size:13px;cursor:pointer;box-shadow:0 4px 12px rgba(180,83,9,.25);">💳 购买/升级</button>
   <button id="ww-unlock-btn" style="background:#0f766e;color:#fff;border:none;padding:9px 12px;border-radius:8px;font-size:13px;cursor:pointer;box-shadow:0 4px 12px rgba(15,118,110,.25);">🔑 口令解锁</button>
   <button id="ww-copy-btn" style="display:none;background:#2563eb;color:#fff;border:none;padding:9px 14px;border-radius:8px;font-size:13px;cursor:pointer;box-shadow:0 4px 12px rgba(37,99,235,.3);">📋 一键复制修订报告</button>
+</div>
+
+<div id="ww-modal-mask" class="ww-modal-mask">
+  <div class="ww-modal" role="dialog" aria-modal="true" aria-labelledby="ww-modal-title">
+    <h3 id="ww-modal-title">口令解锁</h3>
+    <p id="ww-modal-desc">输入购买后获得的口令，可无限次核查。</p>
+    <input id="ww-modal-input" type="text" placeholder="粘贴你的口令，例如 ww_web_..." autocomplete="off">
+    <div class="row">
+      <button id="ww-modal-save" class="btn-primary">保存口令</button>
+      <button id="ww-modal-clear" class="close-btn">清除</button>
+    </div>
+    <a id="ww-modal-buy" class="ww-buy-link" href="#" target="_blank" rel="noopener">💳 购买月卡 / 次卡</a>
+    <img id="ww-modal-qr" class="ww-qr" alt="购买二维码">
+    <div class="hint">网页月卡口令仅用于本页面；MCP / REST 次卡请在购买后按卡密说明配置到客户端。</div>
+  </div>
 </div>
 <script>
 (function(){
   const _f = window.fetch;
   let lastData = null;
+  const WW_CONFIG = { buy_url: '', buy_qr_url: '' };
+
+  function withUtm(url) {
+    if (!url) return '';
+    const sep = url.indexOf('?') >= 0 ? '&' : '?';
+    return url + sep + 'utm_source=wenwen&utm_medium=unlock_modal';
+  }
+
+  function openUnlockModal(reason) {
+    const mask = document.getElementById('ww-modal-mask');
+    if (!mask) return;
+    const title = document.getElementById('ww-modal-title');
+    const desc = document.getElementById('ww-modal-desc');
+    const input = document.getElementById('ww-modal-input');
+    if (reason === 'quota') {
+      title.textContent = '今日免费额度已用完';
+      desc.textContent = '购买网页月卡可无限次核查，或明日 0 点后再试。已有口令请在下方输入。';
+    } else {
+      title.textContent = '口令解锁';
+      desc.textContent = '输入购买后获得的口令，可无限次核查。';
+    }
+    input.value = localStorage.getItem('ww_unlock_code') || '';
+    mask.classList.add('show');
+    setTimeout(function(){ input.focus(); }, 50);
+  }
+
+  function closeUnlockModal() {
+    const mask = document.getElementById('ww-modal-mask');
+    if (mask) mask.classList.remove('show');
+  }
+
+  fetch('/api/config').then(function(r){ return r.json(); }).then(function(cfg){
+    if (!cfg) return;
+    WW_CONFIG.buy_url = cfg.buy_url || '';
+    WW_CONFIG.buy_qr_url = cfg.buy_qr_url || '';
+    const buyBtn = document.getElementById('ww-buy-btn');
+    const modalBuy = document.getElementById('ww-modal-buy');
+    if (WW_CONFIG.buy_url) {
+      if (buyBtn) buyBtn.style.display = 'inline-block';
+      if (modalBuy) { modalBuy.href = withUtm(WW_CONFIG.buy_url); modalBuy.style.display = 'block'; }
+    }
+    if (WW_CONFIG.buy_qr_url) {
+      const qr = document.getElementById('ww-modal-qr');
+      if (qr) { qr.src = WW_CONFIG.buy_qr_url; qr.style.display = 'block'; }
+    }
+  }).catch(function(){});
+
   window.fetch = async function(input, init){
     const url = String(input);
     if (url.includes('/api/verify')) {
@@ -191,8 +282,8 @@ async function runVerify() {
     if (url.includes('/api/verify')) {
       const c = res.clone();
       if (res.status === 429) {
-        const e = await c.json().catch(()=>({}));
-        alert(e.detail || '今日免费次数已用完');
+        await c.json().catch(()=> ({}));
+        openUnlockModal('quota');
       } else if (res.ok) {
         lastData = await c.json();
         const q = lastData.quota, qEl = document.getElementById('ww-quota'), btn = document.getElementById('ww-copy-btn');
@@ -209,19 +300,36 @@ async function runVerify() {
     }
     return res;
   };
-  document.getElementById('ww-unlock-btn').onclick = function(){
-    const cur = localStorage.getItem('ww_unlock_code') || '';
-    const val = prompt('请输入内测/支持者解锁口令（留空确定可清除当前口令）：', cur);
-    if (val === null) return;
-    const clean = val.trim();
-    if (clean) {
-      localStorage.setItem('ww_unlock_code', clean);
-      alert('口令已保存，下次点击核查自动生效！');
-    } else {
-      localStorage.removeItem('ww_unlock_code');
-      alert('已清除本地解锁口令。');
-    }
+  document.getElementById('ww-unlock-btn').onclick = function(){ openUnlockModal('unlock'); };
+
+  const buyBtn = document.getElementById('ww-buy-btn');
+  if (buyBtn) {
+    buyBtn.onclick = function(){
+      if (WW_CONFIG.buy_url) window.open(withUtm(WW_CONFIG.buy_url), '_blank', 'noopener');
+    };
+  }
+
+  document.getElementById('ww-modal-save').onclick = function(){
+    const input = document.getElementById('ww-modal-input');
+    const val = (input.value || '').trim();
+    if (!val) { alert('请先输入口令。'); return; }
+    localStorage.setItem('ww_unlock_code', val);
+    closeUnlockModal();
+    alert('口令已保存，下次核查自动生效。');
   };
+
+  document.getElementById('ww-modal-clear').onclick = function(){
+    localStorage.removeItem('ww_unlock_code');
+    document.getElementById('ww-modal-input').value = '';
+    alert('已清除本地口令。');
+  };
+
+  document.getElementById('ww-modal-mask').addEventListener('click', function(e){
+    if (e.target.id === 'ww-modal-mask') closeUnlockModal();
+  });
+  document.addEventListener('keydown', function(e){
+    if (e.key === 'Escape') closeUnlockModal();
+  });
   document.getElementById('ww-copy-btn').onclick = async function(){
     if (!lastData) return;
     const lb = {exact:'完全准确', fuzzy_diff:'错字/异文', author_mismatch:'作者张冠李戴', not_found:'未收录/疑伪'};

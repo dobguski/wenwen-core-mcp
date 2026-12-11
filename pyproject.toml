@@ -1,0 +1,24 @@
+[project]
+name = "wenwen-core-mcp"
+version = "0.1.0"
+description = "问问有文化 - 只读文史查证内核与 MCP Server"
+requires-python = ">=3.10"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn>=0.30.0",
+    "pydantic>=2.9.0",
+    "starlette>=0.40.0",
+    "mcp>=1.8.0",
+    "zhconv>=1.4.0",
+    "python-dotenv>=1.0.0",
+]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["src", "src.core", "src.mcp_server", "src.verify_api"]
+
+[tool.setuptools.package-data]
+"src.verify_api" = ["index.html"]

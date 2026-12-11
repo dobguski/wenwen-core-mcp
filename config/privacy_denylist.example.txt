@@ -1,0 +1,12 @@
+# 隐私红线字面量清单（示例）
+#
+# 复制为 config/privacy_denylist.txt 后填写真实值：
+#   copy config\privacy_denylist.example.txt config\privacy_denylist.txt
+#
+# 该文件每行一个字面量，# 开头为注释。
+# config/privacy_denylist.txt 已被 .gitignore 排除，不会进入公开仓。
+#
+# 示例（请勿在示例文件中填写真实值）：
+# 203.0.113.10
+# ww_live_EXAMPLE_PLACEHOLDER
+# EXAMPLE_UNLOCK_CODE
