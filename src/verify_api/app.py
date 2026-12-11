@@ -18,12 +18,14 @@ ROOT_DIR = str(Path(__file__).resolve().parents[2])
 if ROOT_DIR not in sys.path:
     sys.path.insert(0, ROOT_DIR)
 
-from src.core.db import DB_SNAPSHOT_VERSION
+from src.core.db import DB_SNAPSHOT_VERSION, POEMS_DB_PATH, WORKS_DB_PATH
 from src.core.quotes import TRIGRAM_DB_PATH, verify_quote
 from src.mcp_server.server import mcp as mcp_server
 from src.verify_api.quota import (
     DAILY_LIMIT,
+    QUOTA_DB,
     check_and_consume,
+    check_api_key_quota,
     validate_web_code,
     verify_and_consume_api_key,
 )
@@ -102,8 +104,47 @@ class MCPAuthMiddleware:
                     rpc_method = "invalid_json"
 
             if tool_calls:
+                # 先鉴权/预检额度，再校验工具名：未带或无效密钥一律 401/403
+                preview = check_api_key_quota(
+                    raw_key,
+                    len(tool_calls),
+                    rpc_method="tools/call",
+                    tool_name="batch",
+                    audit=True,
+                )
+                if not preview["allowed"]:
+                    resp = JSONResponse(
+                        status_code=preview["code"],
+                        content={
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "error": {"code": -32001, "message": preview["reason"]},
+                        },
+                    )
+                    await resp(scope, receive, send)
+                    return
+
+                parsed_calls: list[tuple[dict[str, Any], str]] = []
                 for tc in tool_calls:
-                    tool_name = str((tc.get("params") or {}).get("name", ""))
+                    params = tc.get("params")
+                    tool_name = str(params.get("name", "")) if isinstance(params, dict) else ""
+                    if tool_name not in KNOWN_TOOL_NAMES:
+                        resp = JSONResponse(
+                            status_code=400,
+                            content={
+                                "jsonrpc": "2.0",
+                                "id": tc.get("id", req_id),
+                                "error": {
+                                    "code": -32601,
+                                    "message": f"未知工具: {tool_name or '(missing)'}",
+                                },
+                            },
+                        )
+                        await resp(scope, receive, send)
+                        return
+                    parsed_calls.append((tc, tool_name))
+
+                for tc, tool_name in parsed_calls:
                     auth_res = verify_and_consume_api_key(
                         raw_key, consume=True, rpc_method="tools/call", tool_name=tool_name
                     )
@@ -161,21 +202,35 @@ try:
 except ValueError:
     MAX_BODY_BYTES = 262144
 
+KNOWN_TOOL_NAMES = {
+    "verify_quote",
+    "search_works",
+    "get_person_profile",
+    "search_shiji_events",
+    "check_entity_ambiguity",
+}
+
 
 class BodyLimitMiddleware:
-    """拒绝超过上限的 POST 请求体，避免长文拖垮查询。"""
+    """按实际读取字节数限制 POST 请求体，兼容 chunked（无 Content-Length）。"""
 
     def __init__(self, app):
         self.app = app
 
     async def __call__(self, scope, receive, send):
-        if scope.get("type") == "http" and scope.get("method", "").upper() == "POST":
-            headers = {
-                k.decode("latin1").lower(): v.decode("latin1")
-                for k, v in scope.get("headers", [])
-            }
-            content_length = headers.get("content-length", "")
-            if content_length.isdigit() and int(content_length) > MAX_BODY_BYTES:
+        if scope.get("type") != "http" or scope.get("method", "").upper() != "POST":
+            await self.app(scope, receive, send)
+            return
+
+        body = b""
+        while True:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return
+            if message["type"] != "http.request":
+                continue
+            body += message.get("body", b"")
+            if len(body) > MAX_BODY_BYTES:
                 resp = JSONResponse(
                     status_code=413,
                     content={
@@ -185,13 +240,60 @@ class BodyLimitMiddleware:
                 )
                 await resp(scope, receive, send)
                 return
-        await self.app(scope, receive, send)
+            if not message.get("more_body", False):
+                break
+
+        replayed = False
+
+        async def replay_receive():
+            nonlocal replayed
+            if not replayed:
+                replayed = True
+                return {"type": "http.request", "body": body, "more_body": False}
+            return await receive()
+
+        await self.app(scope, replay_receive, send)
+
+
+SECURITY_HEADERS = [
+    (b"x-content-type-options", b"nosniff"),
+    (b"x-frame-options", b"DENY"),
+    (b"referrer-policy", b"no-referrer"),
+    (
+        b"content-security-policy",
+        b"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+        b"img-src 'self' data: https:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'",
+    ),
+]
+
+
+class SecurityHeadersMiddleware:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_wrapper(message):
+            if message["type"] == "http.response.start":
+                headers = list(message.get("headers", []))
+                existing = {key.lower() for key, _ in headers}
+                for key, value in SECURITY_HEADERS:
+                    if key not in existing:
+                        headers.append((key, value))
+                message = {**message, "headers": headers}
+            await send(message)
+
+        await self.app(scope, receive, send_wrapper)
 
 
 app = FastAPI(title="问问有文化 - 古诗文引文核查器", lifespan=lifespan)
 app.add_middleware(MCPAuthMiddleware)
 # 最后添加的中间件位于最外层，确保超大请求在鉴权/解析之前被拒绝
 app.add_middleware(BodyLimitMiddleware)
+app.add_middleware(SecurityHeadersMiddleware)
 
 
 @app.exception_handler(RequestValidationError)
@@ -231,21 +333,26 @@ def index():
 
 
 @app.get("/healthz")
-def healthz() -> dict[str, Any]:
-    """轻量健康检查：只查进程与关键文件，不查询大库。"""
-    return {
-        "status": "ok",
+def healthz() -> JSONResponse:
+    """轻量健康检查：检查主库/加速库/配额库可用性，不查询大库内容。"""
+    main_db_ready = Path(WORKS_DB_PATH).exists() and Path(POEMS_DB_PATH).exists()
+    quota_ready = QUOTA_DB.exists() or QUOTA_DB.parent.exists()
+    payload = {
+        "status": "ok" if main_db_ready else "degraded",
         "snapshot": DB_SNAPSHOT_VERSION,
+        "main_db_ready": main_db_ready,
         "trigram_ready": TRIGRAM_DB_PATH.exists(),
+        "quota_db_ready": quota_ready,
         "time": datetime.now(timezone.utc).isoformat(),
     }
+    return JSONResponse(status_code=200 if main_db_ready else 503, content=payload)
 
 
 @app.get("/api/config")
 def public_config() -> dict[str, Any]:
     """公开的前端配置：购买入口与免费额度。"""
     return {
-        "buy_url": os.getenv("WENWEN_BUY_URL", ""),
+        "buy_url": os.getenv("WENWEN_BUY_URL", "https://afdian.com/a/wenwenMCP"),
         "buy_qr_url": os.getenv("WENWEN_BUY_QR_URL", ""),
         "free_daily_limit": DAILY_LIMIT,
     }
@@ -253,6 +360,9 @@ def public_config() -> dict[str, Any]:
 
 @app.post("/api/verify")
 def verify_article(req: VerifyRequest, request: Request = None) -> dict[str, Any]:
+    text = (req.text or "").strip()
+    if not text:
+        return {"status": "error", "message": "请粘贴需要核查的文案内容"}
     quota_info = None
     if request is not None:
         auth_header = (request.headers.get("Authorization") or "").strip()
@@ -284,33 +394,52 @@ def verify_article(req: VerifyRequest, request: Request = None) -> dict[str, Any
             }
             unlock_code = (request.headers.get("X-Unlock-Code") or "").strip()
             web_code = validate_web_code(unlock_code, record_usage=True) if unlock_code else {"allowed": False}
+            web_code_remaining = None
+            if web_code.get("allowed"):
+                code_limit = web_code.get("daily_limit")
+                code_used = web_code.get("today_used")
+                if isinstance(code_limit, int) and code_limit > 0 and isinstance(code_used, int):
+                    web_code_remaining = max(0, code_limit - code_used)
+
             if unlock_code and (unlock_code.upper() in valid_codes or web_code.get("allowed")):
                 quota_info = {
                     "allowed": True,
                     "unlocked": True,
                     "auth_type": "web_code",
                     "code_owner": web_code.get("owner"),
+                    "web_code_remaining": web_code_remaining,
+                    "web_code_daily_limit": web_code.get("daily_limit"),
                     "remaining": 999,
                     "limit": 999,
                 }
             else:
                 quota_info = check_and_consume(request)
+                reason = web_code.get("reason") if unlock_code else None
                 if unlock_code:
-                    quota_info["invalid_code"] = True
+                    if reason == "daily_limit":
+                        quota_info["web_code_daily_limit"] = True
+                    else:
+                        quota_info["invalid_code"] = True
+                    quota_info["code_reason"] = reason
                 if not quota_info["allowed"]:
-                    raise HTTPException(
-                        status_code=429,
-                        detail=(
+                    if reason == "daily_limit":
+                        detail = (
+                            f"网页月卡今日核查次数已达上限（{web_code.get('daily_limit')}次），"
+                            "明日 0 点恢复；也可点击右下角「💳 购买/升级」升级方案。"
+                        )
+                    elif reason in ("expired", "revoked", "not_found"):
+                        detail = (
+                            f"口令无效或已失效（{reason}），且今日免费核查额度已用完。"
+                            "请点击右下角「💳 购买/升级」获取新口令，或明日 0 点后再试。"
+                        )
+                    else:
+                        detail = (
                             f"今日免费核查额度（{quota_info['limit']}次）已用完。"
                             "可点击右下角「💳 购买/升级」获取月卡，或明日 0 点后再试。"
-                        ),
-                    )
+                        )
+                    raise HTTPException(status_code=429, detail=detail)
 
     t0 = time.perf_counter()
-    text = (req.text or "").strip()
-    if not text:
-        return {"status": "error", "message": "请粘贴需要核查的文案内容"}
-
     extracted: list[tuple[str, str | None]] = []
     seen_quotes = set()
 

@@ -20,7 +20,7 @@
 
 ## 2. 统一返回信封
 
-除 `verify_quote` 外，工具返回的 JSON 文本遵循：
+所有工具返回的 JSON 文本遵循：
 
 ```json
 {
@@ -139,19 +139,23 @@
 
 | 状态码 | 场景 |
 |---|---|
+| 400 | 未知工具名（已完成鉴权后） |
 | 401 | 缺少/无效 API Key |
 | 403 | API Key 已吊销 |
 | 413 | 请求体超过 `WENWEN_MAX_BODY_BYTES`（默认 262144 字节） |
-| 422 | 参数校验失败（如正文为空、超过 5000 字） |
+| 422 | **仅 REST `/api/verify`**：参数校验失败（如正文为空、超过 5000 字） |
 | 429 | 日额度或总次数包耗尽 |
 
 ## 5. 调用示例
+
+以下为**已建立会话后**的 `tools/call` 示例。首次调用需先 POST `initialize`，从响应头取 `Mcp-Session-Id`，后续请求带上该头。
 
 ```bash
 curl -X POST https://wenwen.aeyoome.com/mcp \
   -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" \
   -H "Authorization: Bearer YOUR_API_KEY" \
+  -H "Mcp-Session-Id: <initialize 返回的会话 ID>" \
   -d '{
     "jsonrpc": "2.0",
     "id": 1,

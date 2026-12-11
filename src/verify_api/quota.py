@@ -1,4 +1,5 @@
 import hashlib
+import ipaddress
 import os
 import secrets
 import sqlite3
@@ -18,6 +19,13 @@ try:
     DAILY_LIMIT = int(os.getenv("WENWEN_DAILY_LIMIT", "5"))
 except ValueError:
     DAILY_LIMIT = 5
+try:
+    WEB_CODE_DAILY_LIMIT = int(os.getenv("WENWEN_WEB_CODE_DAILY_LIMIT", "50"))
+except ValueError:
+    WEB_CODE_DAILY_LIMIT = 50
+
+# 默认信任反向代理写入的 X-Real-IP / X-Forwarded-For；直连暴露时应设为 0
+TRUST_PROXY = os.getenv("WENWEN_TRUST_PROXY", "1") == "1"
 try:
     WENWEN_TZ = ZoneInfo(os.getenv("WENWEN_TZ", "Asia/Shanghai"))
 except Exception:
@@ -80,12 +88,15 @@ def _init_db():
             """
         )
         conn.execute(
-            """
+            f"""
             CREATE TABLE IF NOT EXISTS web_codes (
                 code_hash TEXT PRIMARY KEY,
                 code_prefix TEXT NOT NULL,
                 owner TEXT NOT NULL,
                 expires_at TEXT,
+                duration_days INTEGER NOT NULL DEFAULT 0,
+                first_used_at TEXT,
+                daily_limit INTEGER NOT NULL DEFAULT {WEB_CODE_DAILY_LIMIT},
                 is_active INTEGER NOT NULL DEFAULT 1,
                 created_at TEXT NOT NULL,
                 last_used_at TEXT
@@ -102,6 +113,16 @@ def _init_db():
             )
             """
         )
+        # 兼容已存在的旧表：逐列补齐，避免 CREATE IF NOT EXISTS 不生效
+        cols = {r["name"] for r in conn.execute("PRAGMA table_info(web_codes)").fetchall()}
+        if "duration_days" not in cols:
+            conn.execute("ALTER TABLE web_codes ADD COLUMN duration_days INTEGER NOT NULL DEFAULT 0")
+        if "first_used_at" not in cols:
+            conn.execute("ALTER TABLE web_codes ADD COLUMN first_used_at TEXT")
+        if "daily_limit" not in cols:
+            conn.execute(
+                f"ALTER TABLE web_codes ADD COLUMN daily_limit INTEGER NOT NULL DEFAULT {WEB_CODE_DAILY_LIMIT}"
+            )
         conn.commit()
 
 
@@ -150,14 +171,41 @@ def validate_web_code(raw_code: str, record_usage: bool = False) -> dict:
         if not row["is_active"]:
             return {"allowed": False, "reason": "revoked"}
 
-        expiry = _parse_expiry(row["expires_at"])
-        if row["expires_at"] and expiry is None:
+        expires_at = row["expires_at"]
+        duration_days = row["duration_days"] if "duration_days" in row.keys() else 0
+        first_used_at = row["first_used_at"] if "first_used_at" in row.keys() else None
+        daily_limit = row["daily_limit"] if "daily_limit" in row.keys() else WEB_CODE_DAILY_LIMIT
+
+        # 预制卡：首次使用时才开始计算有效期，避免「提前制卡、晚买少天数」
+        if record_usage and first_used_at is None and duration_days and duration_days > 0:
+            first_used_at = now.isoformat()
+            expires_at = (now + timedelta(days=duration_days)).isoformat()
+            conn.execute(
+                "UPDATE web_codes SET first_used_at = ?, expires_at = ? WHERE code_hash = ?",
+                (first_used_at, expires_at, code_hash),
+            )
+
+        expiry = _parse_expiry(expires_at)
+        if expires_at and expiry is None:
             return {"allowed": False, "reason": "invalid_expiry"}
         if expiry is not None and expiry <= now:
             return {"allowed": False, "reason": "expired"}
 
         today_used = None
         if record_usage:
+            usage_row = conn.execute(
+                "SELECT count FROM web_code_usage WHERE day = ? AND code_hash = ?",
+                (today, code_hash),
+            ).fetchone()
+            used = usage_row["count"] if usage_row else 0
+            if daily_limit > 0 and used >= daily_limit:
+                return {
+                    "allowed": False,
+                    "reason": "daily_limit",
+                    "owner": row["owner"],
+                    "today_used": used,
+                    "daily_limit": daily_limit,
+                }
             conn.execute(
                 """
                 INSERT INTO web_code_usage(day, code_hash, count) VALUES(?,?,1)
@@ -170,29 +218,39 @@ def validate_web_code(raw_code: str, record_usage: bool = False) -> dict:
                 (now.isoformat(), code_hash),
             )
             conn.commit()
-            usage_row = conn.execute(
-                "SELECT count FROM web_code_usage WHERE day = ? AND code_hash = ?",
-                (today, code_hash),
-            ).fetchone()
-            today_used = usage_row["count"] if usage_row else None
+            today_used = used + 1
 
     return {
         "allowed": True,
         "owner": row["owner"],
-        "expires_at": row["expires_at"],
+        "expires_at": expires_at,
         "today_used": today_used,
+        "daily_limit": daily_limit,
     }
 
 
+def _valid_ip(value: str) -> str:
+    try:
+        ipaddress.ip_address(value)
+        return value
+    except ValueError:
+        return ""
+
+
 def get_client_ip(request: Request) -> str:
-    """优先 X-Real-IP；否则取 X-Forwarded-For 的最后一跳（可信代理写入）。"""
-    x_real_ip = (request.headers.get("x-real-ip") or "").strip()
+    """优先 X-Real-IP；否则取 X-Forwarded-For 的最后一跳，并校验为合法 IP。"""
+    fallback = request.client.host if request.client else "unknown"
+    if not TRUST_PROXY:
+        return fallback
+    x_real_ip = _valid_ip((request.headers.get("x-real-ip") or "").strip())
     if x_real_ip:
         return x_real_ip
     xff = request.headers.get("x-forwarded-for") or ""
     if xff:
-        return xff.split(",")[-1].strip()
-    return request.client.host if request.client else "unknown"
+        last = _valid_ip(xff.split(",")[-1].strip())
+        if last:
+            return last
+    return fallback
 
 
 def check_and_consume(request: Request) -> dict:
@@ -210,6 +268,66 @@ def check_and_consume(request: Request) -> dict:
         )
         conn.commit()
     return {"allowed": True, "used": new_used, "limit": DAILY_LIMIT, "remaining": max(0, DAILY_LIMIT - new_used)}
+
+
+def check_api_key_quota(
+    raw_key: str,
+    count: int = 1,
+    rpc_method: str = "",
+    tool_name: str = "",
+    audit: bool = False,
+) -> dict:
+    """只读预检：判断密钥是否有 count 次可用额度，不扣次。用于批量 tools/call 先验。
+
+    audit=True 时，额度不足会写一条 mcp_audit_log（429 也有审计记录）。
+    """
+    _init_db()
+    if not raw_key or not raw_key.startswith("ww_live_"):
+        return {"allowed": False, "code": 401, "reason": "无效或缺失 Bearer API Key"}
+
+    k_hash = hash_api_key(raw_key)
+    today = _today()
+    now_iso = datetime.now(timezone.utc).isoformat()
+    with _conn() as conn:
+        key_row = conn.execute("SELECT * FROM api_keys WHERE key_hash=?", (k_hash,)).fetchone()
+        if not key_row:
+            return {"allowed": False, "code": 401, "reason": "API Key 不存在"}
+        if not key_row["is_active"]:
+            return {"allowed": False, "code": 403, "reason": "API Key 已被吊销"}
+
+        day_row = conn.execute(
+            "SELECT count FROM api_key_daily_usage WHERE day=? AND key_hash=?", (today, k_hash)
+        ).fetchone()
+        day_used = day_row["count"] if day_row else 0
+        total_quota = key_row["total_quota"]
+        total_used = key_row["total_used"]
+        daily_limit = key_row["daily_limit"]
+
+        if total_quota >= 0 and total_used + count > total_quota:
+            if audit:
+                conn.execute(
+                    "INSERT INTO mcp_audit_log(ts, key_prefix, rpc_method, tool_name, status) VALUES(?,?,?,?,?)",
+                    (now_iso, key_row["key_prefix"], rpc_method, tool_name, "quota_exceeded_total"),
+                )
+                conn.commit()
+            return {
+                "allowed": False,
+                "code": 429,
+                "reason": f"API Key 总调用额度（{total_quota}次）不足（本次批量 {count} 次）",
+            }
+        if daily_limit >= 0 and day_used + count > daily_limit:
+            if audit:
+                conn.execute(
+                    "INSERT INTO mcp_audit_log(ts, key_prefix, rpc_method, tool_name, status) VALUES(?,?,?,?,?)",
+                    (now_iso, key_row["key_prefix"], rpc_method, tool_name, "quota_exceeded_daily"),
+                )
+                conn.commit()
+            return {
+                "allowed": False,
+                "code": 429,
+                "reason": f"API Key 今日额度（{daily_limit}次）不足（本次批量 {count} 次）",
+            }
+    return {"allowed": True, "code": 200}
 
 
 def verify_and_consume_api_key(raw_key: str, consume: bool = False, rpc_method: str = "", tool_name: str = "") -> dict:

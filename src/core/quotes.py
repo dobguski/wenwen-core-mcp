@@ -191,6 +191,7 @@ def verify_quote(quote: str, claimed_author: Optional[str] = None, claimed_title
     ]
     return make_response("ok", {
         "match_type": match_type,
+        "input_quote": quote,
         "best_match": {
             "title": best["title"], "author": best["author"], "dynasty": best["dynasty"],
             "canonical_segment": best["matched_segment"], "similarity": best["similarity"],

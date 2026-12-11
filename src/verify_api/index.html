@@ -230,7 +230,7 @@ async function runVerify() {
 <div id="ww-modal-mask" class="ww-modal-mask">
   <div class="ww-modal" role="dialog" aria-modal="true" aria-labelledby="ww-modal-title">
     <h3 id="ww-modal-title">口令解锁</h3>
-    <p id="ww-modal-desc">输入购买后获得的口令，可无限次核查。</p>
+    <p id="ww-modal-desc">输入购买后获得的口令，可解锁网页端每日 50 次核查。</p>
     <input id="ww-modal-input" type="text" placeholder="粘贴你的口令，例如 ww_web_..." autocomplete="off">
     <div class="row">
       <button id="ww-modal-save" class="btn-primary">保存口令</button>
@@ -277,11 +277,12 @@ async function runVerify() {
     const desc = document.getElementById('ww-modal-desc');
     const input = document.getElementById('ww-modal-input');
     if (reason === 'quota') {
-      title.textContent = '今日免费额度已用完';
-      desc.textContent = detail || '购买网页月卡可无限次核查，或明日 0 点后再试。已有口令请在下方输入。';
+      const limitHit = detail && detail.indexOf('月卡今日核查次数已达上限') >= 0;
+      title.textContent = limitHit ? '网页月卡今日已达上限' : '今日免费额度已用完';
+      desc.textContent = detail || '购买网页月卡可解锁每日 50 次核查，或明日 0 点后再试。已有口令请在下方输入。';
     } else {
       title.textContent = '口令解锁';
-      desc.textContent = detail || '输入购买后获得的口令，可无限次核查。';
+      desc.textContent = detail || '输入购买后获得的口令，可解锁网页端每日 50 次核查。';
     }
     input.value = localStorage.getItem('ww_unlock_code') || '';
     mask.classList.add('show');
@@ -341,7 +342,15 @@ async function runVerify() {
         }
         if (q && qEl) {
           qEl.style.display = 'inline-block';
-          qEl.textContent = q.unlocked ? '🔓 口令已解锁（不限次）' : `今日剩余免费次数：${q.remaining} / ${q.limit}`;
+          if (q.unlocked) {
+            qEl.textContent = (q.web_code_remaining != null)
+              ? `🔓 口令已解锁（今日剩余 ${q.web_code_remaining} 次）`
+              : '🔓 口令已解锁';
+          } else if (q.web_code_daily_limit) {
+            qEl.textContent = `月卡今日已达上限，免费剩余 ${q.remaining} / ${q.limit}`;
+          } else {
+            qEl.textContent = `今日剩余免费次数：${q.remaining} / ${q.limit}`;
+          }
         }
         if (btn && lastData.items && lastData.items.length) btn.style.display = 'inline-block';
       }
