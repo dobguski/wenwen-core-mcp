@@ -36,11 +36,9 @@ _fix*.py
 # ===== 过程资产（本地归档，不入公开仓） =====
 _过程资产/
 
-# ===== 内部工具配置与运维手册 =====
+# ===== 内部文档与工具配置（整目录本地留存，不入公开仓）=====
 .claude/
-docs/INTERNAL_OPS.md
-docs/任务派工单*.md
-docs/问问有文化_V3*.md
+docs/internal/
 config/privacy_denylist.txt
 
 # ===== 编辑器 / 系统 =====
