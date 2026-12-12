@@ -105,8 +105,8 @@
 </div>
 
 <footer class="site-footer">
-  <p>支持与赞助：<a class="support-link" href="https://afdian.com/a/wenwenMCP" target="_blank" rel="noopener noreferrer">爱发电 · 问问有文化（获取云端 API 额度）</a></p>
-  <p class="footer-note">网页核查每日有免费额度；MCP / REST API 次卡与网页月卡可通过爱发电获取。</p>
+  <p id="ww-footer-buy" style="display:none;">支持与赞助：<a id="ww-footer-buy-link" class="support-link" href="#" target="_blank" rel="noopener noreferrer">获取云端 API 额度与网页月卡</a></p>
+  <p id="ww-footer-note" class="footer-note">公测体验中 · 网页核查每日提供免费额度；申请内测 MCP / API 额度请联系 <a class="support-link" href="mailto:dobguski@gmail.com">dobguski@gmail.com</a>。</p>
   <p class="legal-links">
     <a href="/terms" target="_blank" rel="noopener">服务条款</a>·<a href="/privacy" target="_blank" rel="noopener">隐私政策</a>
   </p>
@@ -326,9 +326,15 @@ async function runVerify() {
     if (cfg.web_code_daily_limit) WW_CONFIG.web_code_daily_limit = cfg.web_code_daily_limit;
     const buyBtn = document.getElementById('ww-buy-btn');
     const modalBuy = document.getElementById('ww-modal-buy');
+    const footerBuy = document.getElementById('ww-footer-buy');
+    const footerBuyLink = document.getElementById('ww-footer-buy-link');
+    const footerNote = document.getElementById('ww-footer-note');
     if (WW_CONFIG.buy_url) {
       if (buyBtn) buyBtn.style.display = 'inline-block';
       if (modalBuy) { modalBuy.href = withUtm(WW_CONFIG.buy_url); modalBuy.style.display = 'block'; }
+      if (footerBuyLink) footerBuyLink.href = withUtm(WW_CONFIG.buy_url);
+      if (footerBuy) footerBuy.style.display = 'block';
+      if (footerNote) footerNote.textContent = '网页核查每日有免费额度；MCP / REST API 次卡与网页月卡可通过上方入口获取。';
     }
     if (WW_CONFIG.buy_qr_url) {
       const qr = document.getElementById('ww-modal-qr');

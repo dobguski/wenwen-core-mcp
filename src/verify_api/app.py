@@ -764,8 +764,8 @@ def healthz() -> JSONResponse:
 def public_config() -> dict[str, Any]:
     """公开的前端配置：购买入口与免费额度。"""
     return {
-        "buy_url": os.getenv("WENWEN_BUY_URL", "https://afdian.com/a/wenwenMCP"),
-        "buy_qr_url": os.getenv("WENWEN_BUY_QR_URL", ""),
+        "buy_url": os.getenv("WENWEN_BUY_URL", "").strip(),
+        "buy_qr_url": os.getenv("WENWEN_BUY_QR_URL", "").strip(),
         "free_daily_limit": DAILY_LIMIT,
         "web_code_daily_limit": WEB_CODE_DAILY_LIMIT,
     }
