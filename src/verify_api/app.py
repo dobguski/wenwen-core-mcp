@@ -23,8 +23,10 @@ if ROOT_DIR not in sys.path:
     sys.path.insert(0, ROOT_DIR)
 
 from src.core.db import DB_SNAPSHOT_VERSION, POEMS_DB_PATH, WORKS_DB_PATH
+from src.core.engine import get_default_engine
 from src.core.quotes import TRIGRAM_DB_PATH, verify_quote
 from src.mcp_server.server import mcp as mcp_server
+from src.verify_api import quota as quota_mod
 from src.verify_api.quota import (
     DAILY_LIMIT,
     QUOTA_DB,
@@ -739,7 +741,8 @@ def terms_page():
 
 @app.get("/healthz")
 def healthz() -> JSONResponse:
-    """轻量健康检查：检查主库/加速库/配额库可用性，不查询大库内容。"""
+    """轻量健康检查：检查主库/加速库/配额库及 Stage 2 扩展集市可用性，不查询大库内容。"""
+    eng = get_default_engine()
     mart_env = os.getenv("WENWEN_MART_DB", "").strip()
     if mart_env:
         main_db_ready = Path(mart_env).exists()
@@ -748,13 +751,21 @@ def healthz() -> JSONResponse:
 
     trigram_env = os.getenv("WENWEN_TRIGRAM_DB", "").strip()
     trigram_path = Path(trigram_env) if trigram_env else TRIGRAM_DB_PATH
-    quota_ready = QUOTA_DB.exists() or QUOTA_DB.parent.exists()
+    quota_ready = quota_mod.QUOTA_DB.exists() or quota_mod.QUOTA_DB.parent.exists()
+    caps = eng.capabilities()
     payload = {
         "status": "ok" if main_db_ready else "degraded",
         "snapshot": DB_SNAPSHOT_VERSION,
+        "license_profile": eng.license_profile,
         "main_db_ready": main_db_ready,
         "trigram_ready": trigram_path.exists(),
         "quota_db_ready": quota_ready,
+        "stage2_marts": {
+            "classics_ready": caps["classics"],
+            "imagery_ready": caps["imagery"],
+            "geo_ready": caps["geo"],
+        },
+        "available_tools": eng.available_tools(),
         "time": datetime.now(timezone.utc).isoformat(),
     }
     return JSONResponse(status_code=200 if main_db_ready else 503, content=payload)
@@ -762,12 +773,15 @@ def healthz() -> JSONResponse:
 
 @app.get("/api/config")
 def public_config() -> dict[str, Any]:
-    """公开的前端配置：购买入口与免费额度。"""
+    """公开的前端配置：购买入口、免费额度与可用工具列表。"""
+    eng = get_default_engine()
     return {
         "buy_url": os.getenv("WENWEN_BUY_URL", "https://afdian.com/a/wenwenMCP"),
         "buy_qr_url": os.getenv("WENWEN_BUY_QR_URL", ""),
         "free_daily_limit": DAILY_LIMIT,
         "web_code_daily_limit": WEB_CODE_DAILY_LIMIT,
+        "hub_base_url": eng.hub_base_url,
+        "available_tools": eng.available_tools(),
     }
 
 
@@ -1062,6 +1076,78 @@ def verify_article(req: VerifyRequest, request: Request = None, response: Respon
         "quota": quota_info,
         "total_latency_ms": total_latency_ms,
     }
+
+
+@app.post("/api/tools/{tool_name}")
+async def call_rest_tool(tool_name: str, request: Request, response: Response) -> dict[str, Any]:
+    """统一 REST 工具调用入口（一卡双通）：严格复用 ww_live_ 密钥原子计次、额度头与异常回补。"""
+    if (request.headers.get("X-Unlock-Code") or "").strip():
+        raise HTTPException(
+            status_code=403,
+            detail="网页口令仅限网页端使用，REST/MCP 调用请使用 Authorization: Bearer ww_live_... 密钥。",
+        )
+
+    auth_header = (request.headers.get("Authorization") or "").strip()
+    raw_key = (
+        auth_header[7:].strip()
+        if auth_header.lower().startswith("bearer ")
+        else (request.headers.get("X-API-Key") or "").strip()
+    )
+    auth_only = check_api_key_quota(raw_key, 0)
+    if not auth_only["allowed"]:
+        raise HTTPException(status_code=auth_only["code"], detail=auth_only["reason"])
+
+    eng = get_default_engine()
+    if tool_name not in set(eng.available_tools()):
+        raise HTTPException(status_code=400, detail=f"未知或未启用的工具: {tool_name}")
+
+    try:
+        payload = await request.json()
+    except Exception:
+        raise HTTPException(status_code=422, detail="请求体必须为合法 JSON 对象")
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=422, detail="请求体必须为 JSON 对象")
+
+    key_res = reserve_api_key_batch(raw_key, [tool_name], rpc_method="rest_tool")
+    if not key_res["allowed"]:
+        raise HTTPException(status_code=key_res["code"], detail=key_res["reason"])
+
+    for hk, hv in _quota_headers(key_res):
+        response.headers[hk.decode("latin1")] = hv.decode("latin1")
+
+    try:
+        result = eng.dispatch(tool_name, payload)
+    except (ValueError, TypeError) as exc:
+        refund_api_key_batch(
+            key_res["key_hash"],
+            1,
+            day=key_res.get("day"),
+            rpc_method="rest_tool",
+            tool_name=tool_name,
+            reason="invalid_params",
+        )
+        raise HTTPException(status_code=422, detail=f"工具参数类型错误: {exc}")
+    except Exception:
+        refund_api_key_batch(
+            key_res["key_hash"],
+            1,
+            day=key_res.get("day"),
+            rpc_method="rest_tool",
+            tool_name=tool_name,
+            reason="error",
+        )
+        raise
+
+    if result.get("status") == "error":
+        refund_api_key_batch(
+            key_res["key_hash"],
+            1,
+            day=key_res.get("day"),
+            rpc_method="rest_tool",
+            tool_name=tool_name,
+            reason="error",
+        )
+    return result
 
 
 @app.get("/api/quota")

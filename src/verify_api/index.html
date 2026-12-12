@@ -205,8 +205,13 @@ async function runVerify() {
       } else {
         detailHtml = `<div class="detail">${escapeHtml((item.warnings || ['库中未收录该引文，请人工复核']).join('；'))}</div>`;
       }
-      const locHtml = (item.locators && item.locators.length)
-        ? `<div class="locator">出处锚点：${escapeHtml(item.locators[0].source_label)}（${escapeHtml(item.locators[0].db)} #${escapeHtml(item.locators[0].record_id)}）</div>`
+      const loc0 = (item.locators && item.locators.length) ? item.locators[0] : null;
+      const locUrl = loc0 && loc0.evidence_url && /^https?:\/\//i.test(loc0.evidence_url) ? loc0.evidence_url : '';
+      const locLink = locUrl
+        ? ` · <a href="${escapeHtml(locUrl)}" target="_blank" rel="noopener noreferrer" style="color:#2563eb;text-decoration:underline;">查看出处详情 ↗</a>`
+        : '';
+      const locHtml = loc0
+        ? `<div class="locator">出处锚点：${escapeHtml(loc0.source_label)}（${escapeHtml(loc0.db)} #${escapeHtml(loc0.record_id)}）${locLink}</div>`
         : '';
       return `
         <div class="card ${mt}">
@@ -445,6 +450,8 @@ async function runVerify() {
         if (bm.author_check === 'mismatched') md += `   - 作者核对：稿件声称「${bm.claimed_author}」→ 实际「${bm.author}」
 `;
         if (bm.diff_spans && bm.diff_spans.length) md += `   - 逐字差异：${bm.diff_spans.map(d=>`第${d.pos+1}字：${d.input||'无'}→${d.canonical||'无'}`).join('；')}
+`;
+        if (it.locators && it.locators[0] && it.locators[0].evidence_url) md += `   - 出处深链：${it.locators[0].evidence_url}
 `;
       } else { md += `   - 提示：库中未收录，请警惕伪作或异文
 `; }

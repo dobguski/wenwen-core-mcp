@@ -1,10 +1,12 @@
 import re
 import time
+from pathlib import Path
 from typing import Any, Optional
 from .db import (
     POEMS_DB_PATH,
     WORKS_DB_PATH,
     active_db_label,
+    build_locator,
     is_mart_mode,
     make_response,
     readonly_conn,
@@ -19,6 +21,13 @@ def search_works(
     title: Optional[str] = None,
     dynasty: Optional[str] = None,
     limit: int = 10,
+    *,
+    works_db: Optional[str | Path] = None,
+    poems_db: Optional[str | Path] = None,
+    mart_mode: Optional[bool] = None,
+    license_profile: Optional[str] = None,
+    hub_base_url: Optional[str] = None,
+    snapshot_version: Optional[str] = None,
 ) -> dict[str, Any]:
     t0 = time.perf_counter()
     limit = max(1, min(limit, 20))
@@ -32,9 +41,15 @@ def search_works(
             [],
             [],
             t0,
+            license_profile=license_profile,
+            snapshot_version=snapshot_version,
         )
 
-    if is_mart_mode():
+    w_db = Path(works_db) if works_db else Path(WORKS_DB_PATH)
+    p_db = Path(poems_db) if poems_db else Path(POEMS_DB_PATH)
+    use_mart = is_mart_mode() if mart_mode is None else mart_mode
+
+    if use_mart:
         w_where, w_params = [], []
         if author:
             w_where.append("(w.author LIKE ? OR fg.name LIKE ?)")
@@ -49,8 +64,8 @@ def search_works(
             w_where.append("(w.title LIKE ? OR w.content LIKE ?)")
             w_params.extend([f"%{query}%", f"%{query}%"])
 
-        db_lbl = active_db_label()
-        with readonly_conn(WORKS_DB_PATH) as conn:
+        db_lbl = active_db_label(str(w_db))
+        with readonly_conn(w_db) as conn:
             rows = conn.execute(
                 f"""
                 SELECT w.id, w.title, COALESCE(NULLIF(w.author, ''), fg.name, '') AS author,
@@ -79,15 +94,17 @@ def search_works(
                     }
                 )
                 locators.append(
-                    {
-                        "db": db_lbl,
-                        "table": "works",
-                        "record_id": str(r["id"]),
-                        "source_label": f"《{r['title']}》·{r['author']}"
+                    build_locator(
+                        db=db_lbl,
+                        table="works",
+                        record_id=r["id"],
+                        source_label=f"《{r['title']}》·{r['author']}"
                         if r["author"]
                         else f"《{r['title']}》",
-                        "excerpt": (r["content"] or "")[:80],
-                    }
+                        excerpt=(r["content"] or "")[:80],
+                        entity_type="work",
+                        hub_base_url=hub_base_url,
+                    )
                 )
                 if len(items) >= limit:
                     break
@@ -106,7 +123,7 @@ def search_works(
             where.append("(title LIKE ? OR content LIKE ?)")
             params.extend([f"%{query}%", f"%{query}%"])
 
-        with readonly_conn(POEMS_DB_PATH) as conn:
+        with readonly_conn(p_db) as conn:
             rows = conn.execute(
                 f"SELECT id, title, author, dynasty, content FROM poems WHERE {' AND '.join(where)} LIMIT ?",
                 params + [limit],
@@ -128,13 +145,15 @@ def search_works(
                     }
                 )
                 locators.append(
-                    {
-                        "db": "poems.db",
-                        "table": "poems",
-                        "record_id": str(r["id"]),
-                        "source_label": f"《{r['title']}》·{r['author']}",
-                        "excerpt": (r["content"] or "")[:80],
-                    }
+                    build_locator(
+                        db="poems.db",
+                        table="poems",
+                        record_id=r["id"],
+                        source_label=f"《{r['title']}》·{r['author']}",
+                        excerpt=(r["content"] or "")[:80],
+                        entity_type="work",
+                        hub_base_url=hub_base_url,
+                    )
                 )
 
         if len(items) < limit:
@@ -152,7 +171,7 @@ def search_works(
                 w_where.append("(w.title LIKE ? OR w.content LIKE ?)")
                 w_params.extend([f"%{query}%", f"%{query}%"])
 
-            with readonly_conn(WORKS_DB_PATH) as conn:
+            with readonly_conn(w_db) as conn:
                 rows = conn.execute(
                     f"""
                     SELECT w.id, w.title, COALESCE(fg.name, '') AS author, w.dynasty,
@@ -181,27 +200,46 @@ def search_works(
                         }
                     )
                     locators.append(
-                        {
-                            "db": "works.db",
-                            "table": "works",
-                            "record_id": str(r["id"]),
-                            "source_label": f"《{r['title']}》·{r['author']}",
-                            "excerpt": (r["content"] or "")[:80],
-                        }
+                        build_locator(
+                            db="works.db",
+                            table="works",
+                            record_id=r["id"],
+                            source_label=f"《{r['title']}》·{r['author']}",
+                            excerpt=(r["content"] or "")[:80],
+                            entity_type="work",
+                            hub_base_url=hub_base_url,
+                        )
                     )
 
     if any(i["year"] is None for i in items):
         warnings.append("部分作品在当前库中缺少创作年代或创作地点记录")
 
     status = "ok" if items else "not_found"
-    return make_response(status, {"total_hits": len(items), "items": items}, locators, warnings, t0)
+    return make_response(
+        status,
+        {"total_hits": len(items), "items": items},
+        locators,
+        warnings,
+        t0,
+        license_profile=license_profile,
+        snapshot_version=snapshot_version,
+    )
 
 
-def check_entity_ambiguity(name: str, limit: int = 5) -> dict[str, Any]:
+def check_entity_ambiguity(
+    name: str,
+    limit: int = 5,
+    *,
+    works_db: Optional[str | Path] = None,
+    license_profile: Optional[str] = None,
+    hub_base_url: Optional[str] = None,
+    snapshot_version: Optional[str] = None,
+) -> dict[str, Any]:
     t0 = time.perf_counter()
     limit = max(1, min(limit, 15))
-    db_lbl = active_db_label()
-    with readonly_conn(WORKS_DB_PATH) as conn:
+    w_db = Path(works_db) if works_db else Path(WORKS_DB_PATH)
+    db_lbl = active_db_label(str(w_db))
+    with readonly_conn(w_db) as conn:
         rows = conn.execute(
             """
             SELECT id, wikidata_id, name, dynasty, birth_year, death_year, zi, hao,
@@ -229,13 +267,16 @@ def check_entity_ambiguity(name: str, limit: int = 5) -> dict[str, Any]:
         for r in rows
     ]
     locators = [
-        {
-            "db": db_lbl,
-            "table": "figures",
-            "record_id": str(c["figure_id"]),
-            "source_label": f"{c['name']}（{c['dynasty'] or '朝代未知'}）",
-            "excerpt": f"字:{c['zi'] or '-'} 号:{c['hao'] or '-'} 作品数:{c['total_works']}",
-        }
+        build_locator(
+            db=db_lbl,
+            table="figures",
+            record_id=c["figure_id"],
+            anchor_id=c["figure_id"],
+            source_label=f"{c['name']}（{c['dynasty'] or '朝代未知'}）",
+            excerpt=f"字:{c['zi'] or '-'} 号:{c['hao'] or '-'} 作品数:{c['total_works']}",
+            entity_type="person",
+            hub_base_url=hub_base_url,
+        )
         for c in candidates
     ]
     status = "ambiguous" if len(candidates) > 1 else ("ok" if candidates else "not_found")
@@ -245,6 +286,8 @@ def check_entity_ambiguity(name: str, limit: int = 5) -> dict[str, Any]:
         locators,
         [],
         t0,
+        license_profile=license_profile,
+        snapshot_version=snapshot_version,
     )
 
 
@@ -252,11 +295,17 @@ def get_person_profile(
     name: str,
     dynasty: Optional[str] = None,
     figure_id: Optional[str | int] = None,
+    *,
+    works_db: Optional[str | Path] = None,
+    license_profile: Optional[str] = None,
+    hub_base_url: Optional[str] = None,
+    snapshot_version: Optional[str] = None,
 ) -> dict[str, Any]:
     t0 = time.perf_counter()
     warnings = []
-    db_lbl = active_db_label()
-    with readonly_conn(WORKS_DB_PATH) as conn:
+    w_db = Path(works_db) if works_db else Path(WORKS_DB_PATH)
+    db_lbl = active_db_label(str(w_db))
+    with readonly_conn(w_db) as conn:
         if figure_id is not None:
             row = conn.execute("SELECT * FROM figures WHERE id = ?", (str(figure_id),)).fetchone()
         elif dynasty:
@@ -271,7 +320,15 @@ def get_person_profile(
             ).fetchone()
 
         if not row:
-            return make_response("not_found", {"message": f"未找到人物: {name}"}, [], [], t0)
+            return make_response(
+                "not_found",
+                {"message": f"未找到人物: {name}"},
+                [],
+                [],
+                t0,
+                license_profile=license_profile,
+                snapshot_version=snapshot_version,
+            )
 
         top_works = [
             r["title"]
@@ -306,12 +363,23 @@ def get_person_profile(
         "top_works": top_works,
     }
     locators = [
-        {
-            "db": db_lbl,
-            "table": "figures",
-            "record_id": str(row["id"]),
-            "source_label": f"{row['name']}（{row['dynasty'] or '朝代未知'}）",
-            "excerpt": (row["bio"] or "")[:100],
-        }
+        build_locator(
+            db=db_lbl,
+            table="figures",
+            record_id=row["id"],
+            anchor_id=row["id"],
+            source_label=f"{row['name']}（{row['dynasty'] or '朝代未知'}）",
+            excerpt=(row["bio"] or "")[:100],
+            entity_type="person",
+            hub_base_url=hub_base_url,
+        )
     ]
-    return make_response("ok", data, locators, warnings, t0)
+    return make_response(
+        "ok",
+        data,
+        locators,
+        warnings,
+        t0,
+        license_profile=license_profile,
+        snapshot_version=snapshot_version,
+    )

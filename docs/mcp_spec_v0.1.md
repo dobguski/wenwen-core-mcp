@@ -1,6 +1,6 @@
 # 问问有文化 · Remote MCP 契约 v0.1
 
-> 状态：草案 v0.1.1（2026-12-11，方案 A 合规硬隔离版）。以线上实现为准；变更会更新本文件版本号。
+> 状态：草案 v0.2（2026-12-12，Stage 2 引擎统一 + `evidence_url` 双向深链 + 可选扩展集市版）。以线上实现为准；变更会更新本文件版本号。
 > 端点：`https://wenwen.aeyoome.com/mcp`（Streamable HTTP）
 
 ## 1. 传输与鉴权
@@ -31,6 +31,8 @@
       "db": "wenwen_mart_a.db",
       "table": "works",
       "record_id": "123",
+      "anchor_ref": "work:123",
+      "evidence_url": "https://aeyoome.com/gallery/work/123?utm_source=wenwen_mcp",
       "source_label": "《作品》·作者",
       "excerpt": "原文片段"
     }
@@ -120,6 +122,17 @@
 | `limit` | int | 否 | 1–15，默认 5 |
 
 返回 `data.is_ambiguous` 与 `data.candidates[]`（含 `figure_id`、`wikidata_id`、`name`、`dynasty`、`birth_year`、`death_year`、`zi`、`hao`、`total_works`）。
+
+### 3.5 可选扩展工具（Stage 2 集市按需挂载，未配置时优雅降级为 3.1–3.4 基线）
+
+| 工具名 | 启用环境变量 | 参数 | 返回要点 |
+|---|---|---|---|
+| `verify_classic_quote` | `WENWEN_CLASSICS_MART_DB` (+可选 `WENWEN_CLASSICS_TRIGRAM_DB`) | `quote`（必填）、`book_title`、`top_k` | 公版经史子集原句核查：`match_type`、`book_title`、`chapter_title`、`canonical_segment`、`diff_spans`、`anchor_ref`/`evidence_url` |
+| `search_by_imagery` | `WENWEN_IMAGERY_MART_DB` | `imageries`（1–5 个意象词）、`dynasty`、`limit` | 多意象交集选句：`items[]`（含 `work_id`/`title`/`author`/`famous_line`）与 `/gallery/work/<id>` 深链 |
+| `get_literary_school` | `WENWEN_IMAGERY_MART_DB` | `name`（必填）、`limit` | 文学流派/并称权威成员名单（带 `person:<anchor_id>` 深链）与书目引文 |
+| `resolve_historical_place` | `WENWEN_GEO_MART_DB` | `name`（必填）、`dynasty`、`limit` | 商业合规古今地名换算（零 CHGIS）：今地名、省区、经纬度与别名列表 |
+
+除 MCP `/mcp` 外，所有已启用工具亦可通过 `POST /api/tools/{tool_name}`（`Authorization: Bearer ww_live_...`）调用，一卡双通，响应头统一返回 `X-Wenwen-Quota-Daily-Used` / `X-Wenwen-Quota-Daily-Limit` / `X-Wenwen-Quota-Total-Remaining`，服务端异常或 `status=error` 自动回补。
 
 ## 4. HTTP 错误码
 
