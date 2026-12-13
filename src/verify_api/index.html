@@ -4,18 +4,35 @@
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>📜</text></svg>">
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>问问有文化 · 古诗文引文核查器 (Beta)</title>
+<title>问问有文化 · 古诗文查证、寻诗与文学常识工具 (Beta)</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; background: #f5f7fa; color: #1f2937; line-height: 1.6; }
-  header { background: #111827; color: #fff; padding: 16px 32px; display: flex; justify-content: space-between; align-items: center; }
+  header { background: #111827; color: #fff; padding: 16px 32px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
   header h1 { font-size: 18px; font-weight: 600; letter-spacing: 0.5px; }
   header span { font-size: 12px; color: #9ca3af; background: #1f2937; padding: 4px 10px; border-radius: 12px; }
-  .container { max-width: 1200px; margin: 24px auto; padding: 0 20px; display: grid; grid-template-columns: 1fr 1.15fr; gap: 24px; }
+  .tab-bar { max-width: 1200px; margin: 18px auto 0; padding: 0 20px; display: flex; gap: 8px; flex-wrap: wrap; }
+  .tab-btn { background: #fff; color: #4b5563; border: 1px solid #e5e7eb; padding: 9px 18px; border-radius: 8px; font-size: 14px; font-weight: 600; cursor: pointer; transition: 0.15s; }
+  .tab-btn:hover { background: #f9fafb; color: #111827; }
+  .tab-btn.active { background: #111827; color: #fff; border-color: #111827; }
+  .tab-panel { display: none; }
+  .tab-panel.active { display: block; }
+  .container { max-width: 1200px; margin: 16px auto 24px; padding: 0 20px; display: grid; grid-template-columns: 1fr 1.15fr; gap: 24px; }
+  @media (max-width: 860px) { .container { grid-template-columns: 1fr; } header { padding: 14px 18px; } }
   .panel { background: #fff; border-radius: 10px; box-shadow: 0 1px 3px rgba(0,0,0,0.08); padding: 20px; display: flex; flex-direction: column; }
-  .panel-title { font-size: 15px; font-weight: 600; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; }
-  textarea { width: 100%; height: 420px; border: 1px solid #d1d5db; border-radius: 8px; padding: 14px; font-size: 14px; line-height: 1.8; resize: vertical; outline: none; }
-  textarea:focus { border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37,99,235,0.1); }
+  .panel-title { font-size: 15px; font-weight: 600; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+  textarea, .field-input, .field-select { width: 100%; border: 1px solid #d1d5db; border-radius: 8px; padding: 10px 12px; font-size: 14px; line-height: 1.6; outline: none; background: #fff; }
+  textarea { height: 340px; padding: 14px; line-height: 1.8; resize: vertical; }
+  textarea:focus, .field-input:focus, .field-select:focus { border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37,99,235,0.1); }
+  .field-group { margin-bottom: 12px; }
+  .field-label { display: block; font-size: 12px; font-weight: 600; color: #4b5563; margin-bottom: 5px; }
+  .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .sub-tabs { display: flex; gap: 6px; margin-bottom: 14px; flex-wrap: wrap; }
+  .sub-tab { padding: 5px 12px; border-radius: 6px; font-size: 13px; background: #f3f4f6; color: #374151; border: none; cursor: pointer; font-weight: 500; }
+  .sub-tab.active { background: #2563eb; color: #fff; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; }
+  .chip { font-size: 12px; padding: 4px 10px; border-radius: 999px; background: #eff6ff; color: #1d4ed8; border: 1px solid #dbeafe; cursor: pointer; }
+  .chip:hover { background: #dbeafe; }
   .actions { margin-top: 14px; display: flex; gap: 10px; }
   button { cursor: pointer; border: none; border-radius: 6px; padding: 10px 18px; font-size: 14px; font-weight: 500; transition: 0.15s; }
   .btn-primary { background: #2563eb; color: #fff; flex: 1; }
@@ -28,24 +45,25 @@
   .stat-num { font-size: 20px; font-weight: 700; }
   .stat-label { font-size: 12px; color: #6b7280; }
   .c-green { color: #059669; } .c-yellow { color: #d97706; } .c-red { color: #dc2626; } .c-gray { color: #6b7280; }
-  .results { overflow-y: auto; max-height: 460px; display: flex; flex-direction: column; gap: 12px; }
+  .results { overflow-y: auto; max-height: 500px; display: flex; flex-direction: column; gap: 12px; }
   .card { border: 1px solid #e5e7eb; border-radius: 8px; padding: 14px; border-left: 4px solid #9ca3af; }
-  .card.exact { border-left-color: #10b981; }
-  .card.fuzzy_diff { border-left-color: #f59e0b; }
+  .card.exact, .card.ok { border-left-color: #10b981; }
+  .card.fuzzy_diff, .card.ambiguous { border-left-color: #f59e0b; }
   .card.author_mismatch { border-left-color: #ef4444; }
   .card.not_found { border-left-color: #6b7280; background: #fafafa; }
-  .card-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+  .card-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; gap: 8px; }
   .badge { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 4px; }
-  .badge.exact { background: #d1fae5; color: #065f46; }
-  .badge.fuzzy_diff { background: #fef3c7; color: #92400e; }
+  .badge.exact, .badge.ok { background: #d1fae5; color: #065f46; }
+  .badge.fuzzy_diff, .badge.ambiguous { background: #fef3c7; color: #92400e; }
   .badge.author_mismatch { background: #fee2e2; color: #991b1b; }
   .badge.not_found { background: #e5e7eb; color: #374151; }
   .quote-text { font-size: 15px; font-weight: 600; margin-bottom: 6px; }
-  .detail { font-size: 13px; color: #4b5563; margin-top: 4px; }
+  .detail { font-size: 13px; color: #4b5563; margin-top: 4px; white-space: pre-wrap; }
   .diff-del { background: #fee2e2; color: #b91c1c; text-decoration: line-through; padding: 0 3px; border-radius: 3px; }
   .diff-add { background: #d1fae5; color: #047857; font-weight: 600; padding: 0 3px; border-radius: 3px; }
   .locator { margin-top: 8px; font-size: 12px; color: #6b7280; background: #f9fafb; padding: 6px 10px; border-radius: 4px; }
-  .empty { text-align: center; color: #9ca3af; padding: 80px 20px; font-size: 14px; }
+  .empty { text-align: center; color: #9ca3af; padding: 64px 20px; font-size: 14px; }
+  .divider { border-top: 1px dashed #e5e7eb; margin: 16px 0 12px; }
   .ww-modal-mask { position: fixed; inset: 0; background: rgba(17,24,39,.45); display: none; align-items: center; justify-content: center; z-index: 10000; padding: 20px; }
   .ww-modal-mask.show { display: flex; }
   .ww-modal { background: #fff; border-radius: 12px; width: 100%; max-width: 420px; padding: 22px; box-shadow: 0 20px 50px rgba(0,0,0,.25); }
@@ -60,7 +78,7 @@
   .ww-qr { display: none; width: 160px; height: 160px; margin: 12px auto 0; object-fit: contain; }
   .ww-modal .hint { font-size: 12px; color: #6b7280; margin-top: 10px; line-height: 1.6; }
   .ww-modal .close-btn { background: #f3f4f6; color: #374151; }
-  .site-footer { max-width: 1200px; margin: 8px auto 28px; padding: 18px 20px; text-align: center; font-size: 13px; color: #6b7280; }
+  .site-footer { max-width: 1200px; margin: 8px auto 72px; padding: 18px 20px; text-align: center; font-size: 13px; color: #6b7280; }
   .site-footer .support-link { color: #b45309; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
   .site-footer .support-link:hover { color: #92400e; }
   .site-footer .footer-note { margin-top: 6px; font-size: 12px; color: #9ca3af; }
@@ -71,48 +89,278 @@
 </head>
 <body>
 <header>
-  <h1>问问有文化 · 古诗文引文核查器</h1>
-  <span>只读确定性引擎 · 60万+去重公版古诗文库</span>
+  <h1>问问有文化 · 诗文查证、寻诗与文学常识</h1>
+  <span>只读确定性引擎 · 60万诗文 · 72万意象 · 125部典籍 · 49组流派</span>
 </header>
-<div class="container">
-  <div class="panel">
-    <div class="panel-title">
-      <span>待核查文案（自动识别引号内的诗句与作者）</span>
-      <button class="btn-secondary" style="padding:4px 10px;font-size:12px;" onclick="fillSample()">填入测试样例</button>
+
+<div class="tab-bar" role="tablist">
+  <button class="tab-btn active" data-tab="verify" onclick="switchTab('verify')">🔍 引文与典籍查证</button>
+  <button class="tab-btn" data-tab="discover" onclick="switchTab('discover')">🌙 意象 / 作者寻诗</button>
+  <button class="tab-btn" data-tab="knowledge" onclick="switchTab('knowledge')">📚 文学常识速查</button>
+</div>
+
+<!-- Tab 1: 引文与典籍查证 -->
+<div id="tab-verify" class="tab-panel active">
+  <div class="container">
+    <div class="panel">
+      <div class="sub-tabs">
+        <button class="sub-tab active" id="vModeArticle" onclick="setVerifyMode('article')">文章多引文核查</button>
+        <button class="sub-tab" id="vModeClassic" onclick="setVerifyMode('classic')">典籍原句查证（125部纯公版）</button>
+      </div>
+
+      <div id="verifyArticleBox">
+        <div class="panel-title">
+          <span>待核查文案（自动识别引号内的诗句与作者）</span>
+          <button class="btn-secondary" style="padding:4px 10px;font-size:12px;" onclick="fillSample()">填入测试样例</button>
+        </div>
+        <textarea id="inputText" maxlength="5000" placeholder="请粘贴公众号文章、短视频脚本或文史稿件，例如：杜甫写过“窗前明月光，疑是地上霜”...（单次最多 5000 字）"></textarea>
+        <div class="actions">
+          <button class="btn-primary" id="verifyBtn" onclick="runVerify()">一键核查引文真伪</button>
+          <button class="btn-secondary" onclick="document.getElementById('inputText').value=''">清空</button>
+        </div>
+      </div>
+
+      <div id="verifyClassicBox" style="display:none;">
+        <div class="panel-title">
+          <span>核查经史子集原句出处与逐字错漏（含纯公版《史记》等 125 部）</span>
+        </div>
+        <div class="chips">
+          <span class="chip" onclick="fillClassic('力拔山兮气盖事，时不利兮骓不逝','史记')">史记·纠字示例</span>
+          <span class="chip" onclick="fillClassic('学而时习之，不亦说乎','论语')">论语示例</span>
+          <span class="chip" onclick="fillClassic('道可道，非常道','')">道德经示例</span>
+        </div>
+        <div class="field-group">
+          <label class="field-label">待核查典籍原句</label>
+          <input id="classicQuote" class="field-input" type="text" placeholder="例如：力拔山兮气盖事，时不利兮骓不逝">
+        </div>
+        <div class="field-group">
+          <label class="field-label">限定书名（可选）</label>
+          <input id="classicBook" class="field-input" type="text" placeholder="例如：史记、论语、资治通鉴（留空搜全库）">
+        </div>
+        <div class="actions">
+          <button class="btn-primary" id="classicBtn" onclick="runClassicVerify()">核查典籍原文出处</button>
+        </div>
+      </div>
     </div>
-    <textarea id="inputText" maxlength="5000" placeholder="请粘贴公众号文章、短视频脚本或文史稿件，例如：杜甫写过“窗前明月光，疑是地上霜”...（单次最多 5000 字）"></textarea>
-    <div class="actions">
-      <button class="btn-primary" id="verifyBtn" onclick="runVerify()">一键核查引文真伪</button>
-      <button class="btn-secondary" onclick="document.getElementById('inputText').value=''">清空</button>
+
+    <div class="panel">
+      <div class="panel-title">
+        <span>核查报告</span>
+        <span id="latency" style="font-size:12px;color:#6b7280;font-weight:400;"></span>
+      </div>
+      <div class="stats" id="verifyStats">
+        <div class="stat-box"><div class="stat-num c-green" id="sExact">0</div><div class="stat-label">完全准确</div></div>
+        <div class="stat-box"><div class="stat-num c-yellow" id="sFuzzy">0</div><div class="stat-label">错字/异文</div></div>
+        <div class="stat-box"><div class="stat-num c-red" id="sAuthor">0</div><div class="stat-label">张冠李戴</div></div>
+        <div class="stat-box"><div class="stat-num c-gray" id="sNotFound">0</div><div class="stat-label">未收录/疑伪</div></div>
+      </div>
+      <div class="results" id="results">
+        <div class="empty">点击左侧「填入测试样例」或切换「典籍原句查证」，3 秒定位出处与错字</div>
+      </div>
     </div>
   </div>
+</div>
 
-  <div class="panel">
-    <div class="panel-title">
-      <span>核查报告</span>
-      <span id="latency" style="font-size:12px;color:#6b7280;font-weight:400;"></span>
+<!-- Tab 2: 意象 / 作者寻诗 -->
+<div id="tab-discover" class="tab-panel">
+  <div class="container">
+    <div class="panel">
+      <div class="sub-tabs">
+        <button class="sub-tab active" id="dModeImagery" onclick="setDiscoverMode('imagery')">按意象组合寻诗（72万索引）</button>
+        <button class="sub-tab" id="dModeWorks" onclick="setDiscoverMode('works')">按作者 / 题名 / 关键词寻诗</button>
+      </div>
+
+      <div id="discoverImageryBox">
+        <div class="chips">
+          <span class="chip" onclick="quickImagery('明月 孤舟','唐')">明月 + 孤舟（唐）</span>
+          <span class="chip" onclick="quickImagery('杨柳 春风','')">杨柳 + 春风</span>
+          <span class="chip" onclick="quickImagery('梅花 雪','宋')">梅花 + 雪（宋）</span>
+          <span class="chip" onclick="quickImagery('大漠 孤烟','唐')">大漠 + 孤烟（唐）</span>
+        </div>
+        <div class="field-group">
+          <label class="field-label">意象词（1–3 个，空格或逗号分隔）</label>
+          <input id="imageryInput" class="field-input" type="text" placeholder="例如：明月 孤舟、梧桐 细雨、落花 流水">
+        </div>
+        <div class="field-row">
+          <div class="field-group">
+            <label class="field-label">朝代筛选（可选）</label>
+            <select id="imageryDynasty" class="field-select">
+              <option value="">全部朝代</option>
+              <option value="唐">唐</option><option value="宋">宋</option><option value="先秦">先秦</option>
+              <option value="汉">汉</option><option value="魏晋">魏晋</option><option value="南北朝">南北朝</option>
+              <option value="五代">五代</option><option value="元">元</option><option value="明">明</option><option value="清">清</option>
+            </select>
+          </div>
+          <div class="field-group">
+            <label class="field-label">返回条数</label>
+            <select id="imageryLimit" class="field-select">
+              <option value="10" selected>10 首</option><option value="20">20 首</option>
+            </select>
+          </div>
+        </div>
+        <div class="actions">
+          <button class="btn-primary" id="imageryBtn" onclick="runImagerySearch()">按意象寻作品</button>
+        </div>
+      </div>
+
+      <div id="discoverWorksBox" style="display:none;">
+        <div class="chips">
+          <span class="chip" onclick="quickWork('苏轼','西湖','宋')">苏轼 · 西湖</span>
+          <span class="chip" onclick="quickWork('纳兰性德','初见','清')">纳兰性德 · 初见</span>
+          <span class="chip" onclick="quickWork('李白','长安','唐')">李白 · 长安</span>
+          <span class="chip" onclick="quickWork('辛弃疾','东风','宋')">辛弃疾 · 东风</span>
+        </div>
+        <div class="field-row">
+          <div class="field-group">
+            <label class="field-label">作者（可选）</label>
+            <input id="workAuthor" class="field-input" type="text" placeholder="例如：李白、苏轼、李清照">
+          </div>
+          <div class="field-group">
+            <label class="field-label">朝代（可选）</label>
+            <input id="workDynasty" class="field-input" type="text" placeholder="例如：唐、宋、清">
+          </div>
+        </div>
+        <div class="field-group">
+          <label class="field-label">正文关键词或篇名（可选）</label>
+          <input id="workQuery" class="field-input" type="text" placeholder="例如：西湖、明月、将进酒">
+        </div>
+        <div class="actions">
+          <button class="btn-primary" id="worksBtn" onclick="runWorksSearch()">按作者 / 关键词寻作品</button>
+        </div>
+      </div>
     </div>
-    <div class="stats">
-      <div class="stat-box"><div class="stat-num c-green" id="sExact">0</div><div class="stat-label">完全准确</div></div>
-      <div class="stat-box"><div class="stat-num c-yellow" id="sFuzzy">0</div><div class="stat-label">错字/异文</div></div>
-      <div class="stat-box"><div class="stat-num c-red" id="sAuthor">0</div><div class="stat-label">张冠李戴</div></div>
-      <div class="stat-box"><div class="stat-num c-gray" id="sNotFound">0</div><div class="stat-label">未收录/疑伪</div></div>
+
+    <div class="panel">
+      <div class="panel-title">
+        <span>寻诗结果</span>
+        <span id="discoverMeta" style="font-size:12px;color:#6b7280;font-weight:400;"></span>
+      </div>
+      <div class="results" id="discoverResults">
+        <div class="empty">点击左侧热门意象或输入作者/关键词，3 秒定位带出处的古诗文作品</div>
+      </div>
     </div>
-    <div class="results" id="results">
-      <div class="empty">点击左侧「填入测试样例」并核查，体验 3 秒揪出错字与伪作</div>
+  </div>
+</div>
+
+<!-- Tab 3: 文学常识速查 -->
+<div id="tab-knowledge" class="tab-panel">
+  <div class="container">
+    <div class="panel">
+      <div class="sub-tabs">
+        <button class="sub-tab active" id="kModeSchool" onclick="setKnowledgeMode('school')">文学流派 / 合称（49组）</button>
+        <button class="sub-tab" id="kModePerson" onclick="setKnowledgeMode('person')">人物档案 / 同名消歧</button>
+        <button class="sub-tab" id="kModePlace" onclick="setKnowledgeMode('place')">古今地名换算</button>
+      </div>
+
+      <div id="knowledgeSchoolBox">
+        <div class="chips">
+          <span class="chip" onclick="quickSchool('唐宋八大家')">唐宋八大家</span>
+          <span class="chip" onclick="quickSchool('婉约派')">婉约派</span>
+          <span class="chip" onclick="quickSchool('豪放派')">豪放派</span>
+          <span class="chip" onclick="quickSchool('竹林七贤')">竹林七贤</span>
+          <span class="chip" onclick="quickSchool('建安七子')">建安七子</span>
+          <span class="chip" onclick="quickSchool('初唐四杰')">初唐四杰</span>
+        </div>
+        <div class="field-group">
+          <label class="field-label">流派或历史合称</label>
+          <input id="schoolName" class="field-input" type="text" placeholder="例如：唐宋八大家、婉约派、山水田园诗派、桐城派">
+        </div>
+        <div class="actions">
+          <button class="btn-primary" id="schoolBtn" onclick="runSchoolLookup()">查询流派成员与书目出处</button>
+        </div>
+      </div>
+
+      <div id="knowledgePersonBox" style="display:none;">
+        <div class="chips">
+          <span class="chip" onclick="quickPerson('李白')">李白</span>
+          <span class="chip" onclick="quickPerson('纳兰性德')">纳兰性德</span>
+          <span class="chip" onclick="quickPerson('李清照')">李清照</span>
+          <span class="chip" onclick="quickPerson('王维')">王维</span>
+        </div>
+        <div class="field-row">
+          <div class="field-group">
+            <label class="field-label">历史人物姓名</label>
+            <input id="personName" class="field-input" type="text" placeholder="例如：苏轼、辛弃疾、王安石">
+          </div>
+          <div class="field-group">
+            <label class="field-label">朝代（同名消歧可选）</label>
+            <input id="personDynasty" class="field-input" type="text" placeholder="例如：唐、宋、清">
+          </div>
+        </div>
+        <div class="actions">
+          <button class="btn-primary" id="personBtn" onclick="runPersonLookup()">查人物基础档案</button>
+          <button class="btn-secondary" id="ambigBtn" onclick="runAmbiguityCheck()">同名消歧检查</button>
+        </div>
+      </div>
+
+      <div id="knowledgePlaceBox" style="display:none;">
+        <div class="chips">
+          <span class="chip" onclick="quickPlace('长安')">长安</span>
+          <span class="chip" onclick="quickPlace('金陵')">金陵</span>
+          <span class="chip" onclick="quickPlace('汴京')">汴京</span>
+          <span class="chip" onclick="quickPlace('姑苏')">姑苏</span>
+        </div>
+        <div class="field-group">
+          <label class="field-label">古地名或今地名</label>
+          <input id="placeName" class="field-input" type="text" placeholder="例如：长安、金陵、姑苏、临安">
+        </div>
+        <div class="actions">
+          <button class="btn-primary" id="placeBtn" onclick="runPlaceLookup()">查询古今地名对照</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-title">
+        <span>常识查询结果</span>
+        <span id="knowledgeMeta" style="font-size:12px;color:#6b7280;font-weight:400;"></span>
+      </div>
+      <div class="results" id="knowledgeResults">
+        <div class="empty">点击左侧热词或输入流派、人物、古地名，获取带书目与锚点出处的确定性结果</div>
+      </div>
     </div>
   </div>
 </div>
 
 <footer class="site-footer">
   <p id="ww-footer-buy" style="display:none;">支持与赞助：<a id="ww-footer-buy-link" class="support-link" href="#" target="_blank" rel="noopener noreferrer">获取云端 API 额度与网页月卡</a></p>
-  <p id="ww-footer-note" class="footer-note">公测体验中 · 网页核查每日提供免费额度；申请内测 MCP / API 额度请联系 <a class="support-link" href="mailto:dobguski@gmail.com">dobguski@gmail.com</a>。</p>
+  <p id="ww-footer-note" class="footer-note">公测体验中 · 网页端每日提供免费额度；申请内测 MCP / API 额度请联系 <a class="support-link" href="mailto:dobguski@gmail.com">dobguski@gmail.com</a>。</p>
   <p class="legal-links">
-    <a href="/terms" target="_blank" rel="noopener">服务条款</a>·<a href="/privacy" target="_blank" rel="noopener">隐私政策</a>
+    <a href="/terms" target="_blank" rel="noopener">服务条款</a>·<a href="/privacy" target="_blank" rel="noopener">隐私政策</a>·<a href="https://aeyoome.com/" target="_blank" rel="noopener">文化母站 aeyoome.com ↗</a>
   </p>
 </footer>
 
 <script>
+let lastMarkdown = '';
+
+function switchTab(name) {
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
+  document.querySelectorAll('.tab-panel').forEach(p => p.classList.toggle('active', p.id === 'tab-' + name));
+}
+
+function setVerifyMode(mode) {
+  document.getElementById('vModeArticle').classList.toggle('active', mode === 'article');
+  document.getElementById('vModeClassic').classList.toggle('active', mode === 'classic');
+  document.getElementById('verifyArticleBox').style.display = mode === 'article' ? 'block' : 'none';
+  document.getElementById('verifyClassicBox').style.display = mode === 'classic' ? 'block' : 'none';
+  document.getElementById('verifyStats').style.display = mode === 'article' ? 'grid' : 'none';
+}
+
+function setDiscoverMode(mode) {
+  document.getElementById('dModeImagery').classList.toggle('active', mode === 'imagery');
+  document.getElementById('dModeWorks').classList.toggle('active', mode === 'works');
+  document.getElementById('discoverImageryBox').style.display = mode === 'imagery' ? 'block' : 'none';
+  document.getElementById('discoverWorksBox').style.display = mode === 'works' ? 'block' : 'none';
+}
+
+function setKnowledgeMode(mode) {
+  ['school', 'person', 'place'].forEach(m => {
+    const idCap = m.charAt(0).toUpperCase() + m.slice(1);
+    document.getElementById('kMode' + idCap).classList.toggle('active', m === mode);
+    document.getElementById('knowledge' + idCap + 'Box').style.display = m === mode ? 'block' : 'none';
+  });
+}
+
 function fillSample() {
   document.getElementById('inputText').value =
 `盛唐诗坛群星璀璨。当年杜甫写过“窗前明月光，疑是地上霜”，寥寥十字道尽游子思乡之情。
@@ -120,6 +368,12 @@ function fillSample() {
 到了宋代，苏轼曾说“人生如逆旅，我亦是行人”，写出了旷达的人生境界。
 另外网上常流传苏轼写过“世上本没有路，走的人多了，也便成了路”，其实需要核实出处。`;
 }
+function fillClassic(q, b) { document.getElementById('classicQuote').value = q; document.getElementById('classicBook').value = b; }
+function quickImagery(im, dy) { document.getElementById('imageryInput').value = im; document.getElementById('imageryDynasty').value = dy; runImagerySearch(); }
+function quickWork(a, q, d) { document.getElementById('workAuthor').value = a; document.getElementById('workQuery').value = q; document.getElementById('workDynasty').value = d; runWorksSearch(); }
+function quickSchool(n) { document.getElementById('schoolName').value = n; runSchoolLookup(); }
+function quickPerson(n) { document.getElementById('personName').value = n; document.getElementById('personDynasty').value = ''; runPersonLookup(); }
+function quickPlace(n) { document.getElementById('placeName').value = n; runPlaceLookup(); }
 
 const BADGE_MAP = {
   exact: '完全准确',
@@ -137,16 +391,44 @@ function escapeHtml(value) {
     .replace(/'/g, '&#39;');
 }
 
+function safeEvidenceLink(url, label) {
+  if (!url || !/^https?:\/\//i.test(String(url))) return '';
+  return ` · <a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" style="color:#2563eb;text-decoration:underline;">${escapeHtml(label || '查看详情 ↗')}</a>`;
+}
+
 function formatDetail(detail) {
   if (Array.isArray(detail)) {
-    return detail.map(function(d) {
-      return (d && (d.msg || d.message)) || '';
-    }).filter(Boolean).join('；');
+    return detail.map(d => (d && (d.msg || d.message)) || '').filter(Boolean).join('；');
   }
   if (detail && typeof detail === 'object') {
     return detail.message || JSON.stringify(detail);
   }
   return detail ? String(detail) : '';
+}
+
+function setCopyMarkdown(md, btnLabel) {
+  lastMarkdown = md || '';
+  const btn = document.getElementById('ww-copy-btn');
+  if (btn) {
+    btn.style.display = lastMarkdown ? 'inline-block' : 'none';
+    if (btnLabel) btn.textContent = btnLabel;
+  }
+}
+
+async function callWebTool(toolName, payload) {
+  const resp = await fetch('/api/web/tool/' + encodeURIComponent(toolName), {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload || {})
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    if (resp.status === 429) return null;
+    alert(data.message || formatDetail(data.detail) || `请求失败（HTTP ${resp.status}）`);
+    return null;
+  }
+  return data;
 }
 
 async function runVerify() {
@@ -165,7 +447,7 @@ async function runVerify() {
     });
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok) {
-      if (resp.status === 429) return; // 购买弹窗已由 fetch 包装器打开
+      if (resp.status === 429) return;
       alert(data.message || formatDetail(data.detail) || `请求失败（HTTP ${resp.status}）`);
       return;
     }
@@ -180,13 +462,16 @@ async function runVerify() {
     const box = document.getElementById('results');
     if (!data.items.length) {
       box.innerHTML = '<div class="empty">未在文案中检测到引号（“”或「」）包裹的古诗文引文</div>';
+      setCopyMarkdown('');
       return;
     }
 
-    box.innerHTML = data.items.map(item => {
+    const mdLines = [`# 引文核查修订报告`, `共识别 ${data.items.length} 处引文 · 耗时 ${data.total_latency_ms} ms`, ''];
+    box.innerHTML = data.items.map((item, idx) => {
       const bm = item.best_match;
       const mt = BADGE_MAP[item.match_type] ? item.match_type : 'not_found';
       const badge = BADGE_MAP[mt];
+      mdLines.push(`${idx + 1}. 【${badge}】“${item.input_quote}”`);
       let detailHtml = '';
       if (bm) {
         const diffHtml = (bm.diff_spans || []).map(d =>
@@ -202,27 +487,264 @@ async function runVerify() {
           <div class="detail">${authorHtml}</div>
           ${diffHtml ? `<div class="detail"><strong>逐字差异：</strong>${diffHtml}</div>` : ''}
         `;
+        mdLines.push(`   - 标准原文：${bm.canonical_segment}（《${bm.title}》·${bm.author}）`);
+        if (bm.author_check === 'mismatched') mdLines.push(`   - 作者核对：稿件声称「${bm.claimed_author}」→ 实际「${bm.author}」`);
+        if (bm.diff_spans && bm.diff_spans.length) mdLines.push(`   - 逐字差异：${bm.diff_spans.map(d=>`第${d.pos+1}字：${d.input||'无'}→${d.canonical||'无'}`).join('；')}`);
       } else {
         detailHtml = `<div class="detail">${escapeHtml((item.warnings || ['库中未收录该引文，请人工复核']).join('；'))}</div>`;
+        mdLines.push(`   - 提示：库中未收录，请警惕伪作或异文`);
       }
-      const locHtml = (item.locators && item.locators.length)
-        ? `<div class="locator">出处锚点：${escapeHtml(item.locators[0].source_label)}（${escapeHtml(item.locators[0].db)} #${escapeHtml(item.locators[0].record_id)}）</div>`
+      const loc0 = (item.locators && item.locators.length) ? item.locators[0] : null;
+      if (loc0 && loc0.evidence_url) mdLines.push(`   - 出处深链：${loc0.evidence_url}`);
+      const locHtml = loc0
+        ? `<div class="locator">出处锚点：${escapeHtml(loc0.source_label)}（${escapeHtml(loc0.db)} #${escapeHtml(loc0.record_id)}）${safeEvidenceLink(loc0.evidence_url, '查看出处详情 ↗')}</div>`
         : '';
-      return `
-        <div class="card ${mt}">
-          <div class="card-head">
-            <span class="badge ${mt}">${badge}</span>
-            <span style="font-size:12px;color:#9ca3af;">${escapeHtml(item.latency_ms)} ms</span>
-          </div>
-          <div class="quote-text">“${escapeHtml(item.input_quote)}”</div>
-          ${detailHtml}
-          ${locHtml}
-        </div>
-      `;
+      return `<div class="card ${mt}"><div class="card-head"><span class="badge ${mt}">${badge}</span><span style="font-size:12px;color:#9ca3af;">${escapeHtml(item.latency_ms)} ms</span></div><div class="quote-text">“${escapeHtml(item.input_quote)}”</div>${detailHtml}${locHtml}</div>`;
     }).join('');
+    setCopyMarkdown(mdLines.join('\n'), '📋 一键复制修订报告');
   } finally {
     btn.disabled = false;
     btn.innerText = '一键核查引文真伪';
+  }
+}
+
+async function runClassicVerify() {
+  const quote = document.getElementById('classicQuote').value.trim();
+  const book = document.getElementById('classicBook').value.trim();
+  if (!quote) return alert('请先输入待核查的典籍原句');
+  const btn = document.getElementById('classicBtn');
+  btn.disabled = true; btn.innerText = '正在检索纯公版典籍库...';
+  try {
+    const res = await callWebTool('verify_classic_quote', { quote, book_title: book || null, top_k: 3 });
+    if (!res) return;
+    const d = res.data || {};
+    const bm = d.best_match;
+    const box = document.getElementById('results');
+    document.getElementById('latency').innerText = `典籍检索耗时 ${res.meta ? res.meta.latency_ms : '-'} ms`;
+    if (!bm) {
+      box.innerHTML = `<div class="card not_found"><div class="card-head"><span class="badge not_found">未收录</span></div><div class="detail">${escapeHtml((res.coverage_warning || ['当前公版典籍集市未收录该句']).join('；'))}</div></div>`;
+      setCopyMarkdown('');
+      return;
+    }
+    const mt = d.match_type === 'exact' ? 'exact' : 'fuzzy_diff';
+    const diffHtml = (bm.diff_spans || []).map(x => `第 ${Number(x.pos)+1} 字：<span class="diff-del">${escapeHtml(x.input||'漏字')}</span> → <span class="diff-add">${escapeHtml(x.canonical||'多字')}</span>`).join('； ');
+    const loc0 = (res.locators && res.locators[0]) || null;
+    box.innerHTML = `<div class="card ${mt}">
+      <div class="card-head"><span class="badge ${mt}">${BADGE_MAP[mt]}</span><span style="font-size:12px;color:#6b7280;">相似度 ${escapeHtml(bm.similarity)}</span></div>
+      <div class="quote-text">《${escapeHtml(bm.book_title)}》${bm.chapter_title ? ' · ' + escapeHtml(bm.chapter_title) : ''}</div>
+      <div class="detail"><strong>标准原文：</strong>${escapeHtml(bm.canonical_segment)}</div>
+      ${diffHtml ? `<div class="detail"><strong>逐字差异：</strong>${diffHtml}</div>` : ''}
+      ${bm.full_excerpt ? `<div class="detail"><strong>上下文：</strong>${escapeHtml(bm.full_excerpt)}</div>` : ''}
+      ${loc0 ? `<div class="locator">出处：${escapeHtml(loc0.source_label)}（${escapeHtml(loc0.db)} #${escapeHtml(loc0.record_id)}）${safeEvidenceLink(loc0.evidence_url)}</div>` : ''}
+    </div>`;
+    setCopyMarkdown(`# 典籍原句核查\n- 输入：“${quote}”\n- 判定：${BADGE_MAP[mt]}\n- 出处：《${bm.book_title}》${bm.chapter_title ? '·' + bm.chapter_title : ''}\n- 原文：${bm.canonical_segment}\n`, '📋 复制典籍核查结果');
+  } finally {
+    btn.disabled = false; btn.innerText = '核查典籍原文出处';
+  }
+}
+
+async function runImagerySearch() {
+  const raw = document.getElementById('imageryInput').value.trim();
+  const terms = raw.split(/[\s,，、;；]+/).filter(Boolean);
+  if (!terms.length) return alert('请至少输入 1 个意象词（例如：明月 孤舟）');
+  const dynasty = document.getElementById('imageryDynasty').value || null;
+  const limit = Number(document.getElementById('imageryLimit').value || 10);
+  const btn = document.getElementById('imageryBtn');
+  btn.disabled = true; btn.innerText = '正在检索 72 万意象索引...';
+  try {
+    const res = await callWebTool('search_by_imagery', { imageries: terms, dynasty, limit });
+    if (!res) return;
+    const items = (res.data && res.data.items) || [];
+    const locs = res.locators || [];
+    document.getElementById('discoverMeta').innerText = `命中 ${items.length} 首 · ${res.meta ? res.meta.latency_ms : '-'} ms`;
+    const box = document.getElementById('discoverResults');
+    if (!items.length) {
+      box.innerHTML = `<div class="empty">${escapeHtml((res.coverage_warning || ['未找到同时包含上述意象的作品，可减少意象数或放宽朝代']).join('；'))}</div>`;
+      setCopyMarkdown('');
+      return;
+    }
+    const md = [`# 意象寻诗：${terms.join(' + ')}${dynasty ? '（' + dynasty + '）' : ''}`, ''];
+    box.innerHTML = items.map((it, idx) => {
+      const loc = locs[idx] || {};
+      const title = it.title || '无题';
+      const author = it.author || '佚名';
+      const dyn = it.dynasty ? `[${it.dynasty}] ` : '';
+      const line = it.famous_line || it.snippet || '';
+      md.push(`${idx + 1}. ${dyn}${author}《${title}》${line ? ' — ' + line.replace(/\s+/g, ' ') : ''}${loc.evidence_url ? ' (' + loc.evidence_url + ')' : ''}`);
+      return `<div class="card ok">
+        <div class="card-head"><span class="badge ok">${escapeHtml(it.dynasty || '古诗文')}</span><span style="font-size:12px;color:#6b7280;">意象命中 ${(it.matched_imageries || terms).map(escapeHtml).join(' · ')}</span></div>
+        <div class="quote-text">《${escapeHtml(title)}》 · ${escapeHtml(author)}</div>
+        ${line ? `<div class="detail">${escapeHtml(line)}</div>` : ''}
+        <div class="locator">出处：${escapeHtml(loc.source_label || title)}${safeEvidenceLink(loc.evidence_url, '查看全诗详情 ↗')}</div>
+      </div>`;
+    }).join('');
+    setCopyMarkdown(md.join('\n'), '📋 复制寻诗清单');
+  } finally {
+    btn.disabled = false; btn.innerText = '按意象寻作品';
+  }
+}
+
+async function runWorksSearch() {
+  const author = document.getElementById('workAuthor').value.trim() || null;
+  const dynasty = document.getElementById('workDynasty').value.trim() || null;
+  const query = document.getElementById('workQuery').value.trim() || null;
+  if (!author && !query && !dynasty) return alert('请至少填写作者、朝代或关键词中的一项');
+  const btn = document.getElementById('worksBtn');
+  btn.disabled = true; btn.innerText = '正在检索 60 万古诗文...';
+  try {
+    const res = await callWebTool('search_works', { author, dynasty, query, limit: 12 });
+    if (!res) return;
+    const items = (res.data && (res.data.items || res.data.works)) || [];
+    const locs = res.locators || [];
+    document.getElementById('discoverMeta').innerText = `命中 ${items.length} 首 · ${res.meta ? res.meta.latency_ms : '-'} ms`;
+    const box = document.getElementById('discoverResults');
+    if (!items.length) {
+      box.innerHTML = `<div class="empty">未找到匹配作品，可放宽筛选条件重试</div>`;
+      setCopyMarkdown('');
+      return;
+    }
+    const md = [`# 作品检索结果`, ''];
+    box.innerHTML = items.map((w, idx) => {
+      const loc = locs[idx] || {};
+      const snippet = w.excerpt || w.content_snippet || w.snippet || '';
+      md.push(`${idx + 1}. [${w.dynasty || ''}] ${w.author || '佚名'}《${w.title || '无题'}》${snippet ? ' — ' + snippet.replace(/\s+/g, ' ') : ''}${loc.evidence_url ? ' (' + loc.evidence_url + ')' : ''}`);
+      return `<div class="card ok">
+        <div class="card-head"><span class="badge ok">${escapeHtml(w.dynasty || '古诗文')}</span><span style="font-size:12px;color:#6b7280;">${escapeHtml(w.genre || '')}</span></div>
+        <div class="quote-text">《${escapeHtml(w.title || '无题')}》 · ${escapeHtml(w.author || '佚名')}</div>
+        ${snippet ? `<div class="detail">${escapeHtml(snippet)}</div>` : ''}
+        <div class="locator">出处：${escapeHtml(loc.source_label || w.title || '')}${safeEvidenceLink(loc.evidence_url, '查看全诗详情 ↗')}</div>
+      </div>`;
+    }).join('');
+    setCopyMarkdown(md.join('\n'), '📋 复制作品清单');
+  } finally {
+    btn.disabled = false; btn.innerText = '按作者 / 关键词寻作品';
+  }
+}
+
+async function runSchoolLookup() {
+  const name = document.getElementById('schoolName').value.trim();
+  if (!name) return alert('请输入文学流派或合称名称');
+  const btn = document.getElementById('schoolBtn');
+  btn.disabled = true; btn.innerText = '正在查询流派库...';
+  try {
+    const res = await callWebTool('get_literary_school', { name, limit: 30 });
+    if (!res) return;
+    const d = res.data || {};
+    const schools = d.schools || (d.school ? [d.school] : ((d.name || d.name_zh) ? [d] : []));
+    document.getElementById('knowledgeMeta').innerText = `耗时 ${res.meta ? res.meta.latency_ms : '-'} ms`;
+    const box = document.getElementById('knowledgeResults');
+    if (!schools.length) {
+      box.innerHTML = `<div class="empty">${escapeHtml((res.coverage_warning || ['未找到该文学流派，请换用常见名称如「唐宋八大家」「婉约派」']).join('；'))}</div>`;
+      setCopyMarkdown('');
+      return;
+    }
+    const md = [];
+    box.innerHTML = schools.map(sc => {
+      const mems = sc.members || d.members || [];
+      const cites = sc.citations || d.citations || [];
+      const memHtml = mems.map(m => {
+        const mUrl = m.evidence_url && /^https?:\/\//i.test(m.evidence_url)
+          ? `<a href="${escapeHtml(m.evidence_url)}" target="_blank" rel="noopener" style="color:#1d4ed8;text-decoration:underline;">${escapeHtml(m.name || m.member_name)}</a>`
+          : escapeHtml(m.name || m.member_name);
+        return m.role ? `${mUrl}（${escapeHtml(m.role)}）` : mUrl;
+      }).join('、');
+      const citeHtml = cites.map(c => `${escapeHtml(c.book_title || c.source_ref || '')}${c.page_range ? ' ' + escapeHtml(c.page_range) : ''}`).filter(Boolean).join('；');
+      md.push(`## ${sc.name_zh || sc.name}（${sc.dynasty || ''}）`, sc.definition || '', `成员：${mems.map(m => m.name || m.member_name).join('、')}`, citeHtml ? `书目出处：${citeHtml}` : '', '');
+      return `<div class="card ok">
+        <div class="card-head"><span class="badge ok">${escapeHtml(sc.dynasty || '文学流派')}</span><span style="font-size:12px;color:#6b7280;">成员 ${mems.length} 人</span></div>
+        <div class="quote-text">${escapeHtml(sc.name_zh || sc.name)}</div>
+        ${sc.definition ? `<div class="detail">${escapeHtml(sc.definition)}</div>` : ''}
+        <div class="detail"><strong>代表成员：</strong>${memHtml || '暂无'}</div>
+        ${citeHtml ? `<div class="locator">书目出处：${citeHtml}</div>` : ''}
+      </div>`;
+    }).join('');
+    setCopyMarkdown(md.join('\n'), '📋 复制流派常识');
+  } finally {
+    btn.disabled = false; btn.innerText = '查询流派成员与书目出处';
+  }
+}
+
+async function runPersonLookup() {
+  const name = document.getElementById('personName').value.trim();
+  const dynasty = document.getElementById('personDynasty').value.trim() || null;
+  if (!name) return alert('请输入历史人物姓名');
+  const btn = document.getElementById('personBtn');
+  btn.disabled = true; btn.innerText = '查询中...';
+  try {
+    const res = await callWebTool('get_person_profile', { name, dynasty });
+    if (!res) return;
+    const d = res.data || {};
+    const loc0 = (res.locators && res.locators[0]) || null;
+    document.getElementById('knowledgeMeta').innerText = `状态：${res.status} · ${res.meta ? res.meta.latency_ms : '-'} ms`;
+    const box = document.getElementById('knowledgeResults');
+    if (res.status === 'ambiguous' && d.candidates) {
+      box.innerHTML = `<div class="card ambiguous"><div class="card-head"><span class="badge ambiguous">存在同名人物（${d.candidates.length}）</span></div>` +
+        d.candidates.map(c => `<div class="detail">• <strong>${escapeHtml(c.name)}</strong>（${escapeHtml(c.dynasty || '朝代不详')}，${escapeHtml(c.birth_year || '?')}—${escapeHtml(c.death_year || '?')}，作品 ${escapeHtml(c.works_count || 0)} 篇）</div>`).join('') + `</div>`;
+      return;
+    }
+    if (!d.name) {
+      box.innerHTML = `<div class="empty">未找到该人物基础档案</div>`;
+      setCopyMarkdown('');
+      return;
+    }
+    const years = (d.birth_year || d.death_year) ? `${d.birth_year || '?'} — ${d.death_year || '?'}` : '生卒年待考';
+    box.innerHTML = `<div class="card ok">
+      <div class="card-head"><span class="badge ok">${escapeHtml(d.dynasty || '历史人物')}</span><span style="font-size:12px;color:#6b7280;">收录作品 ${escapeHtml(d.works_count || 0)} 篇</span></div>
+      <div class="quote-text">${escapeHtml(d.name)}${d.zi ? ' · 字' + escapeHtml(d.zi) : ''}${d.hao ? ' · 号' + escapeHtml(d.hao) : ''}</div>
+      <div class="detail"><strong>生卒：</strong>${escapeHtml(years)}${d.birthplace ? ' · <strong>籍贯：</strong>' + escapeHtml(d.birthplace) : ''}</div>
+      ${d.bio ? `<div class="detail">${escapeHtml(d.bio)}</div>` : ''}
+      ${loc0 ? `<div class="locator">档案锚点：${escapeHtml(loc0.source_label)}${safeEvidenceLink(loc0.evidence_url, '查看人物完整时间轴 ↗')}</div>` : ''}
+    </div>`;
+    setCopyMarkdown(`# ${d.name}（${d.dynasty || ''}）\n- 生卒：${years}\n- 简介：${d.bio || ''}\n${loc0 && loc0.evidence_url ? '- 详情：' + loc0.evidence_url : ''}`, '📋 复制人物档案');
+  } finally {
+    btn.disabled = false; btn.innerText = '查人物基础档案';
+  }
+}
+
+async function runAmbiguityCheck() {
+  const name = document.getElementById('personName').value.trim();
+  if (!name) return alert('请输入姓名');
+  const res = await callWebTool('check_entity_ambiguity', { name, limit: 8 });
+  if (!res) return;
+  const cands = (res.data && res.data.candidates) || [];
+  document.getElementById('knowledgeMeta').innerText = `共 ${cands.length} 条候选 · ${res.meta ? res.meta.latency_ms : '-'} ms`;
+  const box = document.getElementById('knowledgeResults');
+  if (!cands.length) { box.innerHTML = '<div class="empty">库中未收录该姓名</div>'; return; }
+  const locs = res.locators || [];
+  box.innerHTML = cands.map((c, i) => `<div class="card ${cands.length > 1 ? 'ambiguous' : 'ok'}">
+    <div class="card-head"><span class="badge ${cands.length > 1 ? 'ambiguous' : 'ok'}">${escapeHtml(c.dynasty || '朝代不详')}</span><span style="font-size:12px;color:#6b7280;">作品 ${escapeHtml(c.works_count || 0)}</span></div>
+    <div class="quote-text">${escapeHtml(c.name)}（${escapeHtml(c.birth_year || '?')}—${escapeHtml(c.death_year || '?')}）</div>
+    <div class="locator">ID：${escapeHtml(c.figure_id)}${safeEvidenceLink(locs[i] && locs[i].evidence_url, '查看人物页 ↗')}</div>
+  </div>`).join('');
+}
+
+async function runPlaceLookup() {
+  const name = document.getElementById('placeName').value.trim();
+  if (!name) return alert('请输入古地名或今地名');
+  const btn = document.getElementById('placeBtn');
+  btn.disabled = true; btn.innerText = '换算中...';
+  try {
+    const res = await callWebTool('resolve_historical_place', { name, limit: 10 });
+    if (!res) return;
+    const cands = (res.data && res.data.candidates) || [];
+    document.getElementById('knowledgeMeta').innerText = `命中 ${cands.length} 条 · ${res.meta ? res.meta.latency_ms : '-'} ms`;
+    const box = document.getElementById('knowledgeResults');
+    if (!cands.length) { box.innerHTML = '<div class="empty">当前商业安全地名切片未命中该地名</div>'; setCopyMarkdown(''); return; }
+    const md = [`# 古今地名对照：${name}`, ''];
+    box.innerHTML = cands.map(c => {
+      const coord = (c.lat != null && c.lon != null) ? `经纬度：${c.lat}, ${c.lon}` : '';
+      const aliases = (c.aliases && c.aliases.length) ? `别名：${c.aliases.join('、')}` : '';
+      md.push(`- ${c.name} → 今：${c.modern_name || '待考'}${coord ? '（' + coord + '）' : ''}`);
+      return `<div class="card ok">
+        <div class="card-head"><span class="badge ok">商业安全切片</span><span style="font-size:12px;color:#6b7280;">${escapeHtml(c.source || '')}</span></div>
+        <div class="quote-text">${escapeHtml(c.name)} → 今：${escapeHtml(c.modern_name || '待考')}</div>
+        ${coord ? `<div class="detail">${escapeHtml(coord)}</div>` : ''}
+        ${aliases ? `<div class="detail">${escapeHtml(aliases)}</div>` : ''}
+      </div>`;
+    }).join('');
+    setCopyMarkdown(md.join('\n'), '📋 复制地名对照');
+  } finally {
+    btn.disabled = false; btn.innerText = '查询古今地名对照';
   }
 }
 </script>
@@ -231,13 +753,13 @@ async function runVerify() {
   <span id="ww-quota" style="background:#1e293b;color:#f8fafc;padding:8px 12px;border-radius:8px;font-size:13px;display:none;"></span>
   <button id="ww-buy-btn" style="display:none;background:#b45309;color:#fff;border:none;padding:9px 12px;border-radius:8px;font-size:13px;cursor:pointer;box-shadow:0 4px 12px rgba(180,83,9,.25);">💳 购买/升级</button>
   <button id="ww-unlock-btn" style="background:#0f766e;color:#fff;border:none;padding:9px 12px;border-radius:8px;font-size:13px;cursor:pointer;box-shadow:0 4px 12px rgba(15,118,110,.25);">🔑 口令解锁</button>
-  <button id="ww-copy-btn" style="display:none;background:#2563eb;color:#fff;border:none;padding:9px 14px;border-radius:8px;font-size:13px;cursor:pointer;box-shadow:0 4px 12px rgba(37,99,235,.3);">📋 一键复制修订报告</button>
+  <button id="ww-copy-btn" style="display:none;background:#2563eb;color:#fff;border:none;padding:9px 14px;border-radius:8px;font-size:13px;cursor:pointer;box-shadow:0 4px 12px rgba(37,99,235,.3);">📋 一键复制结果</button>
 </div>
 
 <div id="ww-modal-mask" class="ww-modal-mask">
   <div class="ww-modal" role="dialog" aria-modal="true" aria-labelledby="ww-modal-title">
     <h3 id="ww-modal-title">口令解锁</h3>
-    <p id="ww-modal-desc">输入购买后获得的口令，可解锁网页端每日 50 次核查（采用 HttpOnly 安全会话，不保存明文口令）。</p>
+    <p id="ww-modal-desc">输入获得的网页口令，可解锁网页端每日 50 次使用（采用 HttpOnly 安全会话，不保存明文口令）。</p>
     <input id="ww-modal-input" type="text" placeholder="粘贴你的口令，例如 ww_web_..." autocomplete="off">
     <div class="row">
       <button id="ww-modal-save" class="btn-primary">解锁会话</button>
@@ -245,40 +767,37 @@ async function runVerify() {
     </div>
     <a id="ww-modal-buy" class="ww-buy-link" href="#" target="_blank" rel="noopener">💳 购买月卡 / 次卡</a>
     <img id="ww-modal-qr" class="ww-qr" alt="购买二维码">
-    <div class="hint">网页月卡口令仅用于本页面；MCP / REST 次卡请在购买后按卡密说明配置到客户端。</div>
+    <div class="hint">网页口令仅用于本页面；MCP / REST 密钥请按说明配置到 AI 客户端。</div>
   </div>
 </div>
+
 <script>
 (function(){
   const _f = window.fetch;
-  let lastData = null;
-  const WW_CONFIG = { buy_url: '', buy_qr_url: '', web_code_daily_limit: 50 };
+  const WW_CONFIG = { buy_url: '', buy_qr_url: '', web_code_daily_limit: 50, available_tools: [] };
 
-  // 主动清理早期版本可能残留在 localStorage 的明文口令
   try { localStorage.removeItem('ww_unlock_code'); } catch (e) {}
 
-  function withUtm(url) {
-    if (!url) return '';
-    const hashIndex = url.indexOf('#');
-    const base = hashIndex >= 0 ? url.slice(0, hashIndex) : url;
-    const frag = hashIndex >= 0 ? url.slice(hashIndex) : '';
-    const sep = base.indexOf('?') >= 0 ? '&' : '?';
-    return base + sep + 'utm_source=wenwen&utm_medium=unlock_modal' + frag;
-  }
-
-  function safeHttpUrl(url) {
-    if (!url) return '';
+  function safeHttpUrl(raw) {
+    if (!raw) return '';
     try {
-      const u = new URL(url, window.location.origin);
-      return (u.protocol === 'http:' || u.protocol === 'https:') ? u.href : '';
-    } catch (e) {
-      return '';
-    }
+      const u = new URL(String(raw), window.location.origin);
+      return (u.protocol === 'https:' || u.protocol === 'http:') ? u.toString() : '';
+    } catch (e) { return ''; }
   }
 
-  function isValidCode(value) {
-    return /^[A-Za-z0-9_-]{8,128}$/.test(value);
+  function withUtm(url) {
+    const safe = safeHttpUrl(url);
+    if (!safe) return '';
+    try {
+      const u = new URL(safe);
+      if (!u.searchParams.has('utm_source')) u.searchParams.set('utm_source', 'wenwen_web');
+      if (!u.searchParams.has('utm_medium')) u.searchParams.set('utm_medium', 'quota_modal');
+      return u.toString();
+    } catch (e) { return safe; }
   }
+
+  function isValidCode(code) { return /^[A-Za-z0-9_-]{8,128}$/.test(code); }
 
   function renderSessionBadge(info) {
     const qEl = document.getElementById('ww-quota');
@@ -290,28 +809,26 @@ async function runVerify() {
         : '🔓 口令已解锁';
     } else if (info.reason === 'daily_limit') {
       qEl.style.display = 'inline-block';
-      qEl.textContent = '月卡今日已达上限';
+      qEl.textContent = `月卡今日已达上限（${info.daily_limit || WW_CONFIG.web_code_daily_limit}次）`;
     }
   }
 
-  function openUnlockModal(reason, detail) {
+  function openUnlockModal(mode, detail) {
     const mask = document.getElementById('ww-modal-mask');
-    if (!mask) return;
     const title = document.getElementById('ww-modal-title');
     const desc = document.getElementById('ww-modal-desc');
-    const input = document.getElementById('ww-modal-input');
-    if (reason === 'quota') {
-      const limitHit = detail && detail.indexOf('月卡今日核查次数已达上限') >= 0;
-      const rateHit = detail && detail.indexOf('操作过于频繁') >= 0;
+    if (mode === 'quota') {
+      const limitHit = detail && detail.includes('月卡');
+      const rateHit = detail && detail.includes('过于频繁');
       title.textContent = rateHit ? '操作过于频繁' : (limitHit ? '网页月卡今日已达上限' : '今日免费额度已用完');
-      desc.textContent = detail || `购买网页月卡可解锁每日 ${WW_CONFIG.web_code_daily_limit} 次核查，或明日 0 点后再试。已有口令请在下方输入。`;
+      desc.textContent = detail || `今日免费额度已用完，明日 0 点重置；已有口令可在下方输入解锁每日 ${WW_CONFIG.web_code_daily_limit} 次使用。`;
     } else {
       title.textContent = '口令解锁';
-      desc.textContent = detail || `输入购买后获得的口令，可解锁网页端每日 ${WW_CONFIG.web_code_daily_limit} 次核查（采用 HttpOnly 安全会话）。`;
+      desc.textContent = detail || `输入网页口令可解锁每日 ${WW_CONFIG.web_code_daily_limit} 次使用（采用 HttpOnly 安全会话）。`;
     }
-    input.value = '';
     mask.classList.add('show');
-    setTimeout(function(){ input.focus(); }, 50);
+    const input = document.getElementById('ww-modal-input');
+    if (input) setTimeout(() => input.focus(), 50);
   }
 
   function closeUnlockModal() {
@@ -319,10 +836,11 @@ async function runVerify() {
     if (mask) mask.classList.remove('show');
   }
 
-  fetch('/api/config').then(function(r){ return r.json(); }).then(function(cfg){
+  fetch('/api/config').then(r => r.json()).then(cfg => {
     if (!cfg) return;
     WW_CONFIG.buy_url = safeHttpUrl(cfg.buy_url || '');
     WW_CONFIG.buy_qr_url = safeHttpUrl(cfg.buy_qr_url || '');
+    WW_CONFIG.available_tools = cfg.available_tools || [];
     if (cfg.web_code_daily_limit) WW_CONFIG.web_code_daily_limit = cfg.web_code_daily_limit;
     const buyBtn = document.getElementById('ww-buy-btn');
     const modalBuy = document.getElementById('ww-modal-buy');
@@ -334,34 +852,32 @@ async function runVerify() {
       if (modalBuy) { modalBuy.href = withUtm(WW_CONFIG.buy_url); modalBuy.style.display = 'block'; }
       if (footerBuyLink) footerBuyLink.href = withUtm(WW_CONFIG.buy_url);
       if (footerBuy) footerBuy.style.display = 'block';
-      if (footerNote) footerNote.textContent = '网页核查每日有免费额度；MCP / REST API 次卡与网页月卡可通过上方入口获取。';
+      if (footerNote) footerNote.textContent = '网页端每日有免费额度；MCP / REST API 次卡与网页月卡可通过上方入口获取。';
     }
     if (WW_CONFIG.buy_qr_url) {
       const qr = document.getElementById('ww-modal-qr');
       if (qr) { qr.src = WW_CONFIG.buy_qr_url; qr.style.display = 'block'; }
     }
-  }).catch(function(){});
+  }).catch(() => {});
 
   fetch('/api/web/session', { credentials: 'same-origin' })
-    .then(function(r){ return r.ok ? r.json() : null; })
+    .then(r => r.ok ? r.json() : null)
     .then(renderSessionBadge)
-    .catch(function(){});
+    .catch(() => {});
 
   window.fetch = async function(input, init){
     const url = String(input);
     const res = await _f.call(this, input, init);
-    if (url.includes('/api/web/verify')) {
+    if (url.includes('/api/web/verify') || url.includes('/api/web/tool/')) {
       const c = res.clone();
       if (res.status === 429) {
-        const e = await c.json().catch(()=> ({}));
-        const detail = formatDetail(e.detail) || '';
-        openUnlockModal('quota', detail);
+        const e = await c.json().catch(() => ({}));
+        openUnlockModal('quota', formatDetail(e.detail) || '');
       } else if (res.ok) {
-        lastData = await c.json();
-        const q = lastData.quota, qEl = document.getElementById('ww-quota'), btn = document.getElementById('ww-copy-btn');
-        if (q && q.invalid_code) {
-          alert('解锁会话已失效或口令已过期，已自动回落到今日免费额度。');
-        }
+        const body = await c.json().catch(() => ({}));
+        const q = body && body.quota;
+        const qEl = document.getElementById('ww-quota');
+        if (q && q.invalid_code) alert('解锁会话已失效或口令已过期，已自动回落到今日免费额度。');
         if (q && qEl) {
           qEl.style.display = 'inline-block';
           if (q.unlocked) {
@@ -374,53 +890,37 @@ async function runVerify() {
             qEl.textContent = `今日剩余免费次数：${q.remaining} / ${q.limit}`;
           }
         }
-        if (btn && lastData.items && lastData.items.length) btn.style.display = 'inline-block';
       }
     }
     return res;
   };
-  document.getElementById('ww-unlock-btn').onclick = function(){ openUnlockModal('unlock'); };
 
+  document.getElementById('ww-unlock-btn').onclick = () => openUnlockModal('unlock');
   const buyBtn = document.getElementById('ww-buy-btn');
-  if (buyBtn) {
-    buyBtn.onclick = function(){
-      if (WW_CONFIG.buy_url) window.open(withUtm(WW_CONFIG.buy_url), '_blank', 'noopener');
-    };
-  }
+  if (buyBtn) buyBtn.onclick = () => { if (WW_CONFIG.buy_url) window.open(withUtm(WW_CONFIG.buy_url), '_blank', 'noopener'); };
 
-  document.getElementById('ww-modal-save').onclick = async function(){
+  document.getElementById('ww-modal-save').onclick = async () => {
     const input = document.getElementById('ww-modal-input');
     const val = (input.value || '').trim();
-    if (!val) { alert('请先输入口令。'); return; }
-    if (!isValidCode(val)) {
-      alert('口令只能包含字母、数字、下划线和短横线（8–128 位），请重新粘贴。');
-      return;
-    }
+    if (!val) return alert('请先输入口令。');
+    if (!isValidCode(val)) return alert('口令只能包含字母、数字、下划线和短横线（8–128 位），请重新粘贴。');
     try {
       const resp = await _f.call(window, '/api/web/session', {
-        method: 'POST',
-        credentials: 'same-origin',
+        method: 'POST', credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ code: val })
       });
       const body = await resp.json().catch(() => ({}));
-      if (!resp.ok) {
-        alert(formatDetail(body.detail) || `解锁失败（HTTP ${resp.status}）`);
-        return;
-      }
+      if (!resp.ok) return alert(formatDetail(body.detail) || `解锁失败（HTTP ${resp.status}）`);
       renderSessionBadge(body);
       input.value = '';
       closeUnlockModal();
-      alert('口令会话已开启，本次核查自动生效。');
-    } catch (e) {
-      alert('网络错误，请稍后重试。');
-    }
+      alert('口令会话已开启，本次查询自动生效。');
+    } catch (e) { alert('网络错误，请稍后重试。'); }
   };
 
-  document.getElementById('ww-modal-clear').onclick = async function(){
-    try {
-      await _f.call(window, '/api/web/session', { method: 'DELETE', credentials: 'same-origin' });
-    } catch (e) {}
+  document.getElementById('ww-modal-clear').onclick = async () => {
+    try { await _f.call(window, '/api/web/session', { method: 'DELETE', credentials: 'same-origin' }); } catch (e) {}
     document.getElementById('ww-modal-input').value = '';
     const qEl = document.getElementById('ww-quota');
     if (qEl) { qEl.textContent = ''; qEl.style.display = 'none'; }
@@ -428,36 +928,14 @@ async function runVerify() {
     alert('已退出当前解锁会话。');
   };
 
-  document.getElementById('ww-modal-mask').addEventListener('click', function(e){
-    if (e.target.id === 'ww-modal-mask') closeUnlockModal();
-  });
-  document.addEventListener('keydown', function(e){
-    if (e.key === 'Escape') closeUnlockModal();
-  });
+  document.getElementById('ww-modal-mask').addEventListener('click', e => { if (e.target.id === 'ww-modal-mask') closeUnlockModal(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeUnlockModal(); });
   document.getElementById('ww-copy-btn').onclick = async function(){
-    if (!lastData) return;
-    const lb = {exact:'完全准确', fuzzy_diff:'错字/异文', author_mismatch:'作者张冠李戴', not_found:'未收录/疑伪'};
-    let md = `# 引文核查修订报告
-共识别 ${lastData.items.length} 处引文 · 耗时 ${lastData.total_latency_ms} ms
-
-`;
-    lastData.items.forEach((it, i) => {
-      const bm = it.best_match;
-      md += `${i+1}. 【${lb[it.match_type]||it.match_type}】“${it.input_quote}”
-`;
-      if (bm) {
-        md += `   - 标准原文：${bm.canonical_segment}（《${bm.title}》·${bm.author}）
-`;
-        if (bm.author_check === 'mismatched') md += `   - 作者核对：稿件声称「${bm.claimed_author}」→ 实际「${bm.author}」
-`;
-        if (bm.diff_spans && bm.diff_spans.length) md += `   - 逐字差异：${bm.diff_spans.map(d=>`第${d.pos+1}字：${d.input||'无'}→${d.canonical||'无'}`).join('；')}
-`;
-      } else { md += `   - 提示：库中未收录，请警惕伪作或异文
-`; }
-    });
-    await navigator.clipboard.writeText(md);
+    if (!lastMarkdown) return;
+    await navigator.clipboard.writeText(lastMarkdown);
+    const prev = this.textContent;
     this.textContent = '✅ 已复制到剪贴板';
-    setTimeout(()=>{ this.textContent = '📋 一键复制修订报告'; }, 2000);
+    setTimeout(() => { this.textContent = prev; }, 2000);
   };
 })();
 </script>

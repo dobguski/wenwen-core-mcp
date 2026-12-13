@@ -5,11 +5,15 @@ import sqlite3
 import time
 from pathlib import Path
 from typing import Any, Optional
-import zhconv
+try:
+    import zhconv
+except ImportError:  # 可选降级：跨 venv 桥接未装 zhconv 时透传原文，生产环境仍推荐安装 zhconv 以支持繁简互转
+    zhconv = None
 from .db import (
     POEMS_DB_PATH,
     WORKS_DB_PATH,
     active_db_label,
+    build_locator,
     is_mart_mode,
     make_response,
     readonly_conn,
@@ -29,10 +33,14 @@ def _clean_text(t: str) -> str:
 
 
 def _to_simp(t: str) -> str:
+    if zhconv is None:
+        return t or ""
     return zhconv.convert(t or "", "zh-cn")
 
 
 def _to_trad(t: str) -> str:
+    if zhconv is None:
+        return t or ""
     return zhconv.convert(t or "", "zh-hant")
 
 
@@ -141,7 +149,7 @@ def _score_rows(rows, db_label: str, table_label: str, q_simp: str) -> list[dict
 
 
 def _search_fts(
-    db_path: str,
+    db_path: str | Path,
     fts_sql: str,
     db_label: str,
     table_label: str,
@@ -161,14 +169,22 @@ def _search_fts(
     return _score_rows(rows, db_label, table_label, q_simp)
 
 
-def _search_trigram(q_simp: str, limit: int) -> list[dict[str, Any]]:
-    if not TRIGRAM_DB_PATH.exists():
+def _search_trigram(
+    q_simp: str,
+    limit: int,
+    *,
+    works_db: str | Path,
+    poems_db: str | Path,
+    trigram_db: Path,
+    mart_mode: bool,
+) -> list[dict[str, Any]]:
+    if not trigram_db.exists():
         return []
     anchors = _extract_anchors(q_simp)
     if not anchors:
         return []
     fts_q = " OR ".join(f'"{a}"' for a in anchors)
-    with readonly_conn(str(TRIGRAM_DB_PATH)) as tconn:
+    with readonly_conn(trigram_db) as tconn:
         try:
             hits = tconn.execute(
                 "SELECT src_db, record_id FROM trigram_fts WHERE trigram_fts MATCH ? ORDER BY rank LIMIT ?",
@@ -178,14 +194,13 @@ def _search_trigram(q_simp: str, limit: int) -> list[dict[str, Any]]:
             return []
 
     out: list[dict[str, Any]] = []
-    mart_mode = is_mart_mode()
-    db_lbl = active_db_label()
+    db_lbl = active_db_label(str(works_db))
 
     if mart_mode:
         m_ids = [h["record_id"] for h in hits if h["src_db"] in ("mart_a", "works")][: limit * 12]
         if m_ids:
             ph = ",".join("?" for _ in m_ids)
-            with readonly_conn(WORKS_DB_PATH) as conn:
+            with readonly_conn(works_db) as conn:
                 rows = conn.execute(
                     f"""
                     SELECT w.id, w.title, COALESCE(NULLIF(w.author, ''), fg.name, '') AS author,
@@ -203,7 +218,7 @@ def _search_trigram(q_simp: str, limit: int) -> list[dict[str, Any]]:
     w_ids = [h["record_id"] for h in hits if h["src_db"] in ("works", "mart_a")][: limit * 10]
     if p_ids:
         ph = ",".join("?" for _ in p_ids)
-        with readonly_conn(POEMS_DB_PATH) as conn:
+        with readonly_conn(poems_db) as conn:
             rows = conn.execute(
                 f"SELECT id, title, author, dynasty, content FROM poems WHERE id IN ({ph})",
                 p_ids,
@@ -211,7 +226,7 @@ def _search_trigram(q_simp: str, limit: int) -> list[dict[str, Any]]:
             out.extend(_score_rows(rows, "poems.db", "poems", q_simp))
     if w_ids:
         ph = ",".join("?" for _ in w_ids)
-        with readonly_conn(WORKS_DB_PATH) as conn:
+        with readonly_conn(works_db) as conn:
             rows = conn.execute(
                 f"""
                 SELECT w.id, w.title, COALESCE(fg.name, '') AS author, w.dynasty, w.content
@@ -230,17 +245,38 @@ def verify_quote(
     claimed_author: Optional[str] = None,
     claimed_title: Optional[str] = None,
     top_k: int = 3,
+    *,
+    works_db: Optional[str | Path] = None,
+    poems_db: Optional[str | Path] = None,
+    trigram_db: Optional[str | Path] = None,
+    mart_mode: Optional[bool] = None,
+    license_profile: Optional[str] = None,
+    hub_base_url: Optional[str] = None,
+    snapshot_version: Optional[str] = None,
 ) -> dict[str, Any]:
     t0 = time.perf_counter()
     q_simp = _to_simp(_clean_text(quote))
     top_k = max(1, min(top_k, 10))
     if len(q_simp) < 3:
-        return make_response("error", {"message": "引文过短，请至少提供 3 个有效汉字"}, [], [], t0)
+        return make_response(
+            "error",
+            {"message": "引文过短，请至少提供 3 个有效汉字"},
+            [],
+            [],
+            t0,
+            license_profile=license_profile,
+            snapshot_version=snapshot_version,
+        )
+
+    w_db = Path(works_db) if works_db else Path(WORKS_DB_PATH)
+    p_db = Path(poems_db) if poems_db else Path(POEMS_DB_PATH)
+    t_db = Path(trigram_db) if trigram_db else TRIGRAM_DB_PATH
+    use_mart = is_mart_mode() if mart_mode is None else mart_mode
 
     cands: list[dict[str, Any]] = []
-    if is_mart_mode():
+    if use_mart:
         cands = _search_fts(
-            WORKS_DB_PATH,
+            w_db,
             """
             SELECT w.id, w.title, COALESCE(NULLIF(w.author, ''), fg.name, '') AS author,
                    w.dynasty, w.content
@@ -250,7 +286,7 @@ def verify_quote(
             WHERE works_fts_v2 MATCH ?
             LIMIT ?
             """,
-            active_db_label(),
+            active_db_label(str(w_db)),
             "works",
             quote,
             q_simp,
@@ -258,7 +294,7 @@ def verify_quote(
         )
     else:
         cands = _search_fts(
-            POEMS_DB_PATH,
+            p_db,
             "SELECT p.id, p.title, p.author, p.dynasty, p.content FROM poems_fts f JOIN poems p ON p.id = f.rowid WHERE poems_fts MATCH ? LIMIT ?",
             "poems.db",
             "poems",
@@ -269,7 +305,7 @@ def verify_quote(
         if not any(c["similarity"] == 1.0 for c in cands):
             cands.extend(
                 _search_fts(
-                    WORKS_DB_PATH,
+                    w_db,
                     "SELECT w.id, w.title, COALESCE(fg.name, '') AS author, w.dynasty, w.content FROM works_fts_v2 f JOIN works w ON w.id = f.rowid LEFT JOIN figures fg ON w.figure_id = fg.id WHERE works_fts_v2 MATCH ? LIMIT ?",
                     "works.db",
                     "works",
@@ -280,7 +316,14 @@ def verify_quote(
             )
 
     if not cands:
-        cands = _search_trigram(q_simp, top_k)
+        cands = _search_trigram(
+            q_simp,
+            top_k,
+            works_db=w_db,
+            poems_db=p_db,
+            trigram_db=t_db,
+            mart_mode=use_mart,
+        )
 
     # 去重同 (db, record_id) 并优先高相似度、有作者归属的记录
     deduped: list[dict[str, Any]] = []
@@ -305,6 +348,8 @@ def verify_quote(
             [],
             ["当前诗文库中未收录该引文，请警惕伪作或异文"],
             t0,
+            license_profile=license_profile,
+            snapshot_version=snapshot_version,
         )
 
     best = cands[0]
@@ -320,13 +365,15 @@ def verify_quote(
         else ("author_mismatch" if author_check == "mismatched" else "fuzzy_diff")
     )
     locators = [
-        {
-            "db": c["db"],
-            "table": c["table"],
-            "record_id": c["record_id"],
-            "source_label": f"《{c['title']}》·{c['author']}" if c["author"] else f"《{c['title']}》",
-            "excerpt": c["full_excerpt"],
-        }
+        build_locator(
+            db=c["db"],
+            table=c["table"],
+            record_id=c["record_id"],
+            source_label=f"《{c['title']}》·{c['author']}" if c["author"] else f"《{c['title']}》",
+            excerpt=c["full_excerpt"],
+            entity_type="work",
+            hub_base_url=hub_base_url,
+        )
         for c in cands
     ]
     return make_response(
@@ -351,4 +398,6 @@ def verify_quote(
         locators,
         [],
         t0,
+        license_profile=license_profile,
+        snapshot_version=snapshot_version,
     )
