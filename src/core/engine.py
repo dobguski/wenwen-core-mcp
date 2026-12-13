@@ -1073,6 +1073,16 @@ class WenwenEngine:
                         ).fetchall():
                             alias_by_name.setdefault(str(ar["pn"]), []).append(ar["al"])
 
+        # 优先排序：1) 精确命中名称；2) 自编公版历史地理 curated_pd；3) 带经纬度坐标
+        rows = sorted(
+            rows,
+            key=lambda r: (
+                0 if (str(dict(r).get(name_col) or "").strip() == q_name) else 1,
+                0 if str(dict(r).get("source") or "") == "curated_pd" else 1,
+                0 if (dict(r).get("lat") is not None or dict(r).get("latitude") is not None) else 1,
+            ),
+        )
+
         candidates: list[dict[str, Any]] = []
         locators: list[dict[str, Any]] = []
         seen_places: set[tuple[str, str]] = set()
@@ -1108,6 +1118,7 @@ class WenwenEngine:
                     "lat": lat,
                     "lon": lon,
                     "aliases": aliases[:15],
+                    "note": rd.get("note") or None,
                     "source": rd.get("source"),
                     "source_license": rd.get(lic_col) if lic_col else self.license_profile,
                 }

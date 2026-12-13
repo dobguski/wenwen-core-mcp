@@ -514,8 +514,13 @@ class Stage2RealMartsIntegrationTests(unittest.TestCase):
         cands = res["data"]["candidates"]
         self.assertGreaterEqual(len(cands), 1)
         self.assertEqual(cands[0]["name"], "长安")
-        self.assertEqual(cands[0]["modern_name"], "西安")
+        self.assertIn("西安", cands[0]["modern_name"])
         self.assertIsNotNone(cands[0]["lat"])
+        # 验证古国/高频历史地域（如蜀国、蜀汉）命中公版自编词表
+        shu = self.eng.resolve_historical_place("蜀国", limit=3)
+        self.assertEqual(shu["status"], "ok")
+        self.assertIn("四川", shu["data"]["candidates"][0]["modern_name"])
+        self.assertTrue(bool(shu["data"]["candidates"][0].get("note")))
         # 确保去重无重复 (name, modern_name) 且 100% 为商业合规切片
         pairs = [(c["name"], c["modern_name"]) for c in cands]
         self.assertEqual(len(pairs), len(set(pairs)))

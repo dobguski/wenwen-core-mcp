@@ -295,17 +295,19 @@
 
       <div id="knowledgePlaceBox" style="display:none;">
         <div class="chips">
+          <span class="chip" onclick="quickPlace('蜀国')">蜀国</span>
           <span class="chip" onclick="quickPlace('长安')">长安</span>
           <span class="chip" onclick="quickPlace('金陵')">金陵</span>
           <span class="chip" onclick="quickPlace('汴京')">汴京</span>
           <span class="chip" onclick="quickPlace('姑苏')">姑苏</span>
+          <span class="chip" onclick="quickPlace('玉门关')">玉门关</span>
         </div>
         <div class="field-group">
-          <label class="field-label">古地名或今地名</label>
-          <input id="placeName" class="field-input" type="text" placeholder="例如：长安、金陵、姑苏、临安">
+          <label class="field-label">古国 / 古地名 / 关隘名山或今地名</label>
+          <input id="placeName" class="field-input" type="text" placeholder="例如：蜀国、巴蜀、长安、金陵、荆州、玉门关">
         </div>
         <div class="actions">
-          <button class="btn-primary" id="placeBtn" onclick="runPlaceLookup()">查询古今地名对照</button>
+          <button class="btn-primary" id="placeBtn" onclick="runPlaceLookup()">查询古今地名与地域对照</button>
         </div>
       </div>
     </div>
@@ -621,6 +623,27 @@ async function runWorksSearch() {
   }
 }
 
+function renderNotFoundCard(query, scopeLabel, warnings, extraHint) {
+  window._lastNotFoundQuery = String(query || '');
+  const warnText = (warnings && warnings.length) ? warnings.join('；') : `当前${scopeLabel}库未收录「${query}」`;
+  const qEsc = escapeHtml(query);
+  return `<div class="card not_found">
+    <div class="card-head"><span class="badge not_found">未命中 · ${escapeHtml(scopeLabel)}</span></div>
+    <div class="quote-text">未在「${escapeHtml(scopeLabel)}」中查到“${qEsc}”</div>
+    <div class="detail">${escapeHtml(warnText)}</div>
+    ${extraHint ? `<div class="detail">${escapeHtml(extraHint)}</div>` : ''}
+    <div class="actions" style="margin-top:10px;flex-wrap:wrap;">
+      <button class="btn-secondary" style="padding:6px 12px;font-size:12px;" onclick="jumpSearchWorks(window._lastNotFoundQuery)">🔍 去寻含“${qEsc}”的诗文</button>
+      <button class="btn-secondary" style="padding:6px 12px;font-size:12px;" onclick="jumpSearchPlace(window._lastNotFoundQuery)">🗺️ 切到古国/地名对照</button>
+      <button class="btn-secondary" style="padding:6px 12px;font-size:12px;" onclick="jumpSearchPerson(window._lastNotFoundQuery)">👤 切到人物档案</button>
+    </div>
+  </div>`;
+}
+
+function jumpSearchWorks(q) { switchTab('discover'); setDiscoverMode('works'); document.getElementById('workAuthor').value = ''; document.getElementById('workDynasty').value = ''; document.getElementById('workQuery').value = q; runWorksSearch(); }
+function jumpSearchPlace(q) { switchTab('knowledge'); setKnowledgeMode('place'); document.getElementById('placeName').value = q; runPlaceLookup(); }
+function jumpSearchPerson(q) { switchTab('knowledge'); setKnowledgeMode('person'); document.getElementById('personName').value = q; runPersonLookup(); }
+
 async function runSchoolLookup() {
   const name = document.getElementById('schoolName').value.trim();
   if (!name) return alert('请输入文学流派或合称名称');
@@ -634,7 +657,7 @@ async function runSchoolLookup() {
     document.getElementById('knowledgeMeta').innerText = `耗时 ${res.meta ? res.meta.latency_ms : '-'} ms`;
     const box = document.getElementById('knowledgeResults');
     if (!schools.length) {
-      box.innerHTML = `<div class="empty">${escapeHtml((res.coverage_warning || ['未找到该文学流派，请换用常见名称如「唐宋八大家」「婉约派」']).join('；'))}</div>`;
+      box.innerHTML = renderNotFoundCard(name, '文学流派/合称（49组）', res.coverage_warning, '提示：本栏专查“唐宋八大家、婉约派、竹林七贤”等文学流派；若查古国/地名（如蜀国、长安）或历史人物，请点击下方一键切换。');
       setCopyMarkdown('');
       return;
     }
@@ -683,7 +706,7 @@ async function runPersonLookup() {
       return;
     }
     if (!d.name) {
-      box.innerHTML = `<div class="empty">未找到该人物基础档案</div>`;
+      box.innerHTML = renderNotFoundCard(name, '历史人物基础档案', res.coverage_warning, '提示：请确认输入为历史人物姓名（如李白、苏轼、诸葛亮）；若查古国/地名请点下方切换。');
       setCopyMarkdown('');
       return;
     }
@@ -709,7 +732,7 @@ async function runAmbiguityCheck() {
   const cands = (res.data && res.data.candidates) || [];
   document.getElementById('knowledgeMeta').innerText = `共 ${cands.length} 条候选 · ${res.meta ? res.meta.latency_ms : '-'} ms`;
   const box = document.getElementById('knowledgeResults');
-  if (!cands.length) { box.innerHTML = '<div class="empty">库中未收录该姓名</div>'; return; }
+  if (!cands.length) { box.innerHTML = renderNotFoundCard(name, '人物同名消歧', res.coverage_warning, '提示：当前商业人物库未收录该姓名。'); return; }
   const locs = res.locators || [];
   box.innerHTML = cands.map((c, i) => `<div class="card ${cands.length > 1 ? 'ambiguous' : 'ok'}">
     <div class="card-head"><span class="badge ${cands.length > 1 ? 'ambiguous' : 'ok'}">${escapeHtml(c.dynasty || '朝代不详')}</span><span style="font-size:12px;color:#6b7280;">作品 ${escapeHtml(c.works_count || 0)}</span></div>
@@ -729,24 +752,38 @@ async function runPlaceLookup() {
     const cands = (res.data && res.data.candidates) || [];
     document.getElementById('knowledgeMeta').innerText = `命中 ${cands.length} 条 · ${res.meta ? res.meta.latency_ms : '-'} ms`;
     const box = document.getElementById('knowledgeResults');
-    if (!cands.length) { box.innerHTML = '<div class="empty">当前商业安全地名切片未命中该地名</div>'; setCopyMarkdown(''); return; }
+    if (!cands.length) {
+      box.innerHTML = renderNotFoundCard(name, '古国/古今地名对照', res.coverage_warning, '提示：可尝试输入古国/古州/古都/名关全称或简称（如“蜀国”“巴蜀”“益州”“长安”“玉门关”），或点击下方直接检索含该词的诗文。');
+      setCopyMarkdown('');
+      return;
+    }
     const md = [`# 古今地名对照：${name}`, ''];
     box.innerHTML = cands.map(c => {
       const coord = (c.lat != null && c.lon != null) ? `经纬度：${c.lat}, ${c.lon}` : '';
-      const aliases = (c.aliases && c.aliases.length) ? `别名：${c.aliases.join('、')}` : '';
-      md.push(`- ${c.name} → 今：${c.modern_name || '待考'}${coord ? '（' + coord + '）' : ''}`);
+      const aliases = (c.aliases && c.aliases.length) ? `别名/关联称谓：${c.aliases.join('、')}` : '';
+      const badgeText = [c.admin_level || '古今地名', c.dynasty || ''].filter(Boolean).join(' · ');
+      md.push(`- ${c.name} → ${c.modern_name || '待考'}${c.note ? '\n  说明：' + c.note : ''}${coord ? '（' + coord + '）' : ''}`);
       return `<div class="card ok">
-        <div class="card-head"><span class="badge ok">商业安全切片</span><span style="font-size:12px;color:#6b7280;">${escapeHtml(c.source || '')}</span></div>
-        <div class="quote-text">${escapeHtml(c.name)} → 今：${escapeHtml(c.modern_name || '待考')}</div>
-        ${coord ? `<div class="detail">${escapeHtml(coord)}</div>` : ''}
+        <div class="card-head"><span class="badge ok">${escapeHtml(badgeText)}</span><span style="font-size:12px;color:#6b7280;">${escapeHtml(c.source || '')}</span></div>
+        <div class="quote-text">${escapeHtml(c.name)} → ${escapeHtml(c.modern_name || '待考')}</div>
+        ${c.note ? `<div class="detail">${escapeHtml(c.note)}</div>` : ''}
         ${aliases ? `<div class="detail">${escapeHtml(aliases)}</div>` : ''}
+        ${coord ? `<div class="detail">${escapeHtml(coord)}</div>` : ''}
       </div>`;
     }).join('');
     setCopyMarkdown(md.join('\n'), '📋 复制地名对照');
   } finally {
-    btn.disabled = false; btn.innerText = '查询古今地名对照';
+    btn.disabled = false; btn.innerText = '查询古今地名与地域对照';
   }
 }
+
+[['classicQuote', runClassicVerify], ['classicBook', runClassicVerify],
+ ['imageryInput', runImagerySearch], ['workAuthor', runWorksSearch], ['workDynasty', runWorksSearch], ['workQuery', runWorksSearch],
+ ['schoolName', runSchoolLookup], ['personName', runPersonLookup], ['personDynasty', runPersonLookup], ['placeName', runPlaceLookup]
+].forEach(([id, fn]) => {
+  const el = document.getElementById(id);
+  if (el) el.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); fn(); } });
+});
 </script>
 
 <div id="ww-toolbar" style="position:fixed;right:20px;bottom:20px;z-index:9999;display:flex;gap:8px;align-items:center;">
