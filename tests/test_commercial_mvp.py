@@ -636,6 +636,24 @@ class HttpAndMcpSecurityTests(unittest.TestCase):
         self.assertIn("隐私政策", body_p.decode("utf-8"))
         self.assertIn("服务条款", body_t.decode("utf-8"))
 
+    def test_alipay_qr_asset_config_and_static_links(self):
+        st_qr, hdrs_qr, body_qr = _asgi_request(verify_app.app, "GET", "/alipay-qr.jpg")
+        self.assertEqual(st_qr, 200)
+        self.assertIn("image/jpeg", hdrs_qr.get("content-type", [""])[0])
+        self.assertTrue(body_qr.startswith(b"\xff\xd8"))
+
+        st_cfg, _, body_cfg = _asgi_request(verify_app.app, "GET", "/api/config")
+        self.assertEqual(st_cfg, 200)
+        cfg = json.loads(body_cfg.decode("utf-8"))
+        self.assertEqual(cfg.get("alipay_qr_url"), "/alipay-qr.jpg")
+
+        st_index, _, body_index = _asgi_request(verify_app.app, "GET", "/")
+        self.assertEqual(st_index, 200)
+        html = body_index.decode("utf-8")
+        self.assertIn("https://afdian.com/a/wenwenMCP", html)
+        self.assertIn("https://github.com/dobguski/wenwen-core-mcp", html)
+        self.assertIn("ww-footer-pay-link", html)
+
 
 class CleanupQuotaTests(unittest.TestCase):
     def setUp(self):

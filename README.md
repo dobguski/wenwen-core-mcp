@@ -135,7 +135,7 @@ MCP 客户端不会自动展示额度，建议在批量调用前后各查一次�
 
 **额度说明：** 网页卡 **50 次/日**；API 次卡：500 次档 100 次/日，1,000 次档 200 次/日，5,000 次档 1,000 次/日；总次数不设到期日。
 
-**购买与咨询：** 打开 <https://wenwen.aeyoome.com>，点击右下角「💳 购买/升级」，或直接访问爱发电主页 <https://afdian.com/a/wenwenMCP>；MCP 次卡与团队方案也从该入口获取。
+**购买与咨询：** 打开 <https://wenwen.aeyoome.com>，点击右下角「💳 购买/升级」（或页脚「支付宝扫码获取额度」）查看支付宝收款码，扫码支付后发送付款截图与所选方案至 `dobguski@gmail.com`，24 小时内人工发送卡密；爱发电主页 <https://afdian.com/a/wenwenMCP>（认证通过后将开放自助商品）。MCP 次卡与团队方案同此渠道获取。
 
 **计费说明：** MCP 握手（`initialize`）与工具列表拉取（`tools/list`）免费、不扣次；仅实际调用工具（`tools/call`）时扣减 1 次额度。REST API `/api/verify` 每次请求扣减 1 次（无论文中有无可核查引文）；单次请求最多核查 20 处引文，仍只扣 1 次。
 
@@ -166,7 +166,7 @@ uvicorn src.verify_api.app:app --reload --port 8000
 ```
 
 推荐通过环境变量 `WENWEN_MART_DB`（商业单库 `wenwen_mart_a.db`）与 `WENWEN_TRIGRAM_DB`（单篇诗文三字索引 `quote_trigram_poetry.db`）指定数据路径；未配置时兼容回退 `config/.env` 中的 `WORKS_DB_PATH` / `POEMS_DB_PATH`。
-网页端购买入口由 `WENWEN_BUY_URL` / `WENWEN_BUY_QR_URL` 注入；未配置时默认返回爱发电商品页。
+网页端购买入口由 `WENWEN_BUY_URL` / `WENWEN_BUY_QR_URL` / `WENWEN_ALIPAY_QR_URL` 注入；`WENWEN_BUY_URL` 留空时进入公测/人工发卡模式（展示内置支付宝收款码 `/alipay-qr.jpg`，不跳转未就绪的第三方商品页）。
 
 > **注意**：本仓库**不包含数据库文件**。克隆后若没有自备数据快照，`verify_quote` 等工具无法运行；
 > 可以直接使用托管端点 `https://wenwen.aeyoome.com/mcp`，或向项目方申请数据授权。

@@ -83,6 +83,9 @@
   .site-footer .support-link:hover { color: #92400e; }
   .site-footer .footer-note { margin-top: 6px; font-size: 12px; color: #9ca3af; }
   .site-footer .legal-links { margin-top: 8px; font-size: 12px; color: #9ca3af; }
+  .site-footer .footer-links { margin-top: 8px; font-size: 12px; color: #6b7280; }
+  .site-footer .footer-links a { color: #4b5563; text-decoration: underline; margin: 0 5px; }
+  .site-footer .footer-links a:hover { color: #1f2937; }
   .site-footer .legal-links a { color: #6b7280; text-decoration: underline; margin: 0 6px; }
   .site-footer .legal-links a:hover { color: #1f2937; }
 </style>
@@ -325,10 +328,15 @@
 </div>
 
 <footer class="site-footer">
-  <p id="ww-footer-buy" style="display:none;">支持与赞助：<a id="ww-footer-buy-link" class="support-link" href="#" target="_blank" rel="noopener noreferrer">获取云端 API 额度与网页月卡</a></p>
+  <p class="footer-support">关注与支持：<a class="support-link" href="https://afdian.com/a/wenwenMCP" target="_blank" rel="noopener noreferrer">爱发电 · 问问有文化</a> · <a id="ww-footer-pay-link" class="support-link" href="#" style="display:none;">支付宝扫码获取额度</a></p>
   <p id="ww-footer-note" class="footer-note">公测体验中 · 网页端每日提供免费额度；申请内测 MCP / API 额度请联系 <a class="support-link" href="mailto:dobguski@gmail.com">dobguski@gmail.com</a>。</p>
+  <p class="footer-links">
+    <a href="https://github.com/dobguski/wenwen-core-mcp" target="_blank" rel="noopener noreferrer">GitHub · wenwen-core-mcp</a>
+    · <a href="https://github.com/dobguski/timeline-v2" target="_blank" rel="noopener noreferrer">GitHub · timeline-v2</a>
+    · <a href="https://aeyoome.com/" target="_blank" rel="noopener">文化母站 aeyoome.com ↗</a>
+  </p>
   <p class="legal-links">
-    <a href="/terms" target="_blank" rel="noopener">服务条款</a>·<a href="/privacy" target="_blank" rel="noopener">隐私政策</a>·<a href="https://aeyoome.com/" target="_blank" rel="noopener">文化母站 aeyoome.com ↗</a>
+    <a href="/terms" target="_blank" rel="noopener">服务条款</a>·<a href="/privacy" target="_blank" rel="noopener">隐私政策</a>
   </p>
 </footer>
 
@@ -802,8 +810,16 @@ async function runPlaceLookup() {
       <button id="ww-modal-save" class="btn-primary">解锁会话</button>
       <button id="ww-modal-clear" class="close-btn">退出解锁</button>
     </div>
-    <a id="ww-modal-buy" class="ww-buy-link" href="#" target="_blank" rel="noopener">💳 购买月卡 / 次卡</a>
-    <img id="ww-modal-qr" class="ww-qr" alt="购买二维码">
+    <a id="ww-modal-buy" class="ww-buy-link" href="#" target="_blank" rel="noopener">💳 在爱发电购买月卡 / 次卡</a>
+    <div id="ww-pay-box" style="display:none; margin-top:10px;">
+      <img id="ww-modal-qr" class="ww-qr" alt="支付宝收款码" style="width:180px;height:180px;border:1px solid #e5e7eb;border-radius:8px;padding:4px;background:#fff;">
+      <div class="hint" style="text-align:left;">
+        <strong>支付宝扫码获取口令 / API 额度：</strong>扫码支付对应金额后，将付款截图与所选方案发送至 <a href="mailto:dobguski@gmail.com">dobguski@gmail.com</a>，24 小时内人工发送卡密：<br>
+        · 网页月卡 30 天 ¥19.9 / 年卡 365 天 ¥99（每日 50 次）<br>
+        · API 试用 500 次 ¥9.9 / 入门 1,000 次 ¥19.9 / 标准 5,000 次 ¥69<br>
+        · 团队定制 ¥199 起；已购口令请在下方输入解锁。
+      </div>
+    </div>
     <div class="hint">网页口令仅用于本页面；MCP / REST 密钥请按说明配置到 AI 客户端。</div>
   </div>
 </div>
@@ -811,7 +827,7 @@ async function runPlaceLookup() {
 <script>
 (function(){
   const _f = window.fetch;
-  const WW_CONFIG = { buy_url: '', buy_qr_url: '', web_code_daily_limit: 50, available_tools: [] };
+  const WW_CONFIG = { buy_url: '', buy_qr_url: '', alipay_qr_url: '', web_code_daily_limit: 50, available_tools: [] };
 
   try { localStorage.removeItem('ww_unlock_code'); } catch (e) {}
 
@@ -854,7 +870,10 @@ async function runPlaceLookup() {
     const mask = document.getElementById('ww-modal-mask');
     const title = document.getElementById('ww-modal-title');
     const desc = document.getElementById('ww-modal-desc');
-    if (mode === 'quota') {
+    if (mode === 'pay') {
+      title.textContent = '获取口令 / API 额度';
+      desc.textContent = '支持支付宝扫码人工发卡（24 小时内发码）' + (WW_CONFIG.buy_url ? '，也可通过爱发电自助购买' : '') + '；已有口令请在下方输入解锁。';
+    } else if (mode === 'quota') {
       const limitHit = detail && detail.includes('月卡');
       const rateHit = detail && detail.includes('过于频繁');
       title.textContent = rateHit ? '操作过于频繁' : (limitHit ? '网页月卡今日已达上限' : '今日免费额度已用完');
@@ -877,23 +896,26 @@ async function runPlaceLookup() {
     if (!cfg) return;
     WW_CONFIG.buy_url = safeHttpUrl(cfg.buy_url || '');
     WW_CONFIG.buy_qr_url = safeHttpUrl(cfg.buy_qr_url || '');
+    WW_CONFIG.alipay_qr_url = safeHttpUrl(cfg.alipay_qr_url || '');
     WW_CONFIG.available_tools = cfg.available_tools || [];
     if (cfg.web_code_daily_limit) WW_CONFIG.web_code_daily_limit = cfg.web_code_daily_limit;
     const buyBtn = document.getElementById('ww-buy-btn');
     const modalBuy = document.getElementById('ww-modal-buy');
-    const footerBuy = document.getElementById('ww-footer-buy');
-    const footerBuyLink = document.getElementById('ww-footer-buy-link');
-    const footerNote = document.getElementById('ww-footer-note');
-    if (WW_CONFIG.buy_url) {
-      if (buyBtn) buyBtn.style.display = 'inline-block';
-      if (modalBuy) { modalBuy.href = withUtm(WW_CONFIG.buy_url); modalBuy.style.display = 'block'; }
-      if (footerBuyLink) footerBuyLink.href = withUtm(WW_CONFIG.buy_url);
-      if (footerBuy) footerBuy.style.display = 'block';
-      if (footerNote) footerNote.textContent = '网页端每日有免费额度；MCP / REST API 次卡与网页月卡可通过上方入口获取。';
+    const footerPayLink = document.getElementById('ww-footer-pay-link');
+    const payBox = document.getElementById('ww-pay-box');
+    const qrUrl = WW_CONFIG.alipay_qr_url || WW_CONFIG.buy_qr_url;
+    if (WW_CONFIG.buy_url && modalBuy) {
+      modalBuy.href = withUtm(WW_CONFIG.buy_url);
+      modalBuy.style.display = 'block';
     }
-    if (WW_CONFIG.buy_qr_url) {
+    if (qrUrl) {
       const qr = document.getElementById('ww-modal-qr');
-      if (qr) { qr.src = WW_CONFIG.buy_qr_url; qr.style.display = 'block'; }
+      if (qr) { qr.src = qrUrl; qr.style.display = 'block'; }
+      if (payBox) payBox.style.display = 'block';
+      if (footerPayLink) footerPayLink.style.display = 'inline';
+    }
+    if (WW_CONFIG.buy_url || qrUrl) {
+      if (buyBtn) buyBtn.style.display = 'inline-block';
     }
   }).catch(() => {});
 
@@ -934,7 +956,12 @@ async function runPlaceLookup() {
 
   document.getElementById('ww-unlock-btn').onclick = () => openUnlockModal('unlock');
   const buyBtn = document.getElementById('ww-buy-btn');
-  if (buyBtn) buyBtn.onclick = () => { if (WW_CONFIG.buy_url) window.open(withUtm(WW_CONFIG.buy_url), '_blank', 'noopener'); };
+  if (buyBtn) buyBtn.onclick = () => {
+    if (WW_CONFIG.buy_url) window.open(withUtm(WW_CONFIG.buy_url), '_blank', 'noopener');
+    else openUnlockModal('pay');
+  };
+  const footerPayLink = document.getElementById('ww-footer-pay-link');
+  if (footerPayLink) footerPayLink.onclick = (e) => { e.preventDefault(); openUnlockModal('pay'); };
 
   document.getElementById('ww-modal-save').onclick = async () => {
     const input = document.getElementById('ww-modal-input');

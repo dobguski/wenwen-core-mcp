@@ -19,6 +19,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 ROOT_DIR = str(Path(__file__).resolve().parents[2])
+ALIPAY_QR_FILE = Path(__file__).resolve().parent / "assets" / "alipay_qr.jpg"
 if ROOT_DIR not in sys.path:
     sys.path.insert(0, ROOT_DIR)
 
@@ -775,14 +776,29 @@ def healthz() -> JSONResponse:
 def public_config() -> dict[str, Any]:
     """公开的前端配置：购买入口、免费额度与可用工具列表。"""
     eng = get_default_engine()
+    alipay_env = os.getenv("WENWEN_ALIPAY_QR_URL", "").strip()
+    alipay_qr_url = alipay_env or ("/alipay-qr.jpg" if ALIPAY_QR_FILE.exists() else "")
     return {
         "buy_url": os.getenv("WENWEN_BUY_URL", "").strip(),
         "buy_qr_url": os.getenv("WENWEN_BUY_QR_URL", "").strip(),
+        "alipay_qr_url": alipay_qr_url,
         "free_daily_limit": DAILY_LIMIT,
         "web_code_daily_limit": WEB_CODE_DAILY_LIMIT,
         "hub_base_url": eng.hub_base_url,
         "available_tools": eng.available_tools(),
     }
+
+
+@app.get("/alipay-qr.jpg")
+def alipay_qr_image() -> Response:
+    """静态支付宝收款码（用于人工发卡通道，不依赖外部图床）。"""
+    if not ALIPAY_QR_FILE.exists():
+        raise HTTPException(status_code=404, detail="Not Found")
+    return Response(
+        content=ALIPAY_QR_FILE.read_bytes(),
+        media_type="image/jpeg",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
 
 
 def _set_session_cookie(response: Response, token: str, request: Request) -> None:
