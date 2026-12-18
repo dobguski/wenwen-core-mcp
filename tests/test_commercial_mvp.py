@@ -642,17 +642,26 @@ class HttpAndMcpSecurityTests(unittest.TestCase):
         self.assertIn("image/jpeg", hdrs_qr.get("content-type", [""])[0])
         self.assertTrue(body_qr.startswith(b"\xff\xd8"))
 
-        st_cfg, _, body_cfg = _asgi_request(verify_app.app, "GET", "/api/config")
+        with mock.patch.dict(os.environ, {"WENWEN_BUY_URL": ""}, clear=False):
+            st_cfg, _, body_cfg = _asgi_request(verify_app.app, "GET", "/api/config")
         self.assertEqual(st_cfg, 200)
         cfg = json.loads(body_cfg.decode("utf-8"))
+        self.assertEqual(cfg.get("buy_url"), "https://afdian.com/a/wenwenMCP?tab=shop")
         self.assertEqual(cfg.get("alipay_qr_url"), "/alipay-qr.jpg")
+
+        # 兼容旧环境未带 ?tab=shop 的爱发电主页配置，自动规范为商品页直链
+        with mock.patch.dict(os.environ, {"WENWEN_BUY_URL": "https://afdian.com/a/wenwenMCP"}, clear=False):
+            st_cfg2, _, body_cfg2 = _asgi_request(verify_app.app, "GET", "/api/config")
+        self.assertEqual(st_cfg2, 200)
+        self.assertEqual(json.loads(body_cfg2.decode("utf-8")).get("buy_url"), "https://afdian.com/a/wenwenMCP?tab=shop")
 
         st_index, _, body_index = _asgi_request(verify_app.app, "GET", "/")
         self.assertEqual(st_index, 200)
         html = body_index.decode("utf-8")
-        self.assertIn("https://afdian.com/a/wenwenMCP", html)
+        self.assertIn("https://afdian.com/a/wenwenMCP?tab=shop", html)
         self.assertIn("https://github.com/dobguski/wenwen-core-mcp", html)
         self.assertIn("ww-footer-pay-link", html)
+        self.assertNotIn("认证通过后将开放自助商品", html)
 
 
 class CleanupQuotaTests(unittest.TestCase):

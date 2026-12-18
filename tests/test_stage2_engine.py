@@ -445,7 +445,7 @@ class Stage2EngineTests(unittest.TestCase):
         )
         out_dir = _TMP_DIR / "gov_out"
         md_path, json_path = _ledger.generate_governance_artifacts(
-            quota_db=Path(os.environ["WENWEN_QUOTA_DB"]),
+            quota_db=q.QUOTA_DB,
             events_jsonl=events_file,
             out_dir=out_dir,
             days=7,

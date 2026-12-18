@@ -66,15 +66,19 @@
   .divider { border-top: 1px dashed #e5e7eb; margin: 16px 0 12px; }
   .ww-modal-mask { position: fixed; inset: 0; background: rgba(17,24,39,.45); display: none; align-items: center; justify-content: center; z-index: 10000; padding: 20px; }
   .ww-modal-mask.show { display: flex; }
-  .ww-modal { background: #fff; border-radius: 12px; width: 100%; max-width: 420px; padding: 22px; box-shadow: 0 20px 50px rgba(0,0,0,.25); }
+  .ww-modal { background: #fff; border-radius: 12px; width: 100%; max-width: 440px; max-height: 90vh; overflow-y: auto; padding: 22px; box-shadow: 0 20px 50px rgba(0,0,0,.25); }
   .ww-modal h3 { font-size: 17px; margin-bottom: 8px; }
   .ww-modal p { font-size: 13px; color: #4b5563; line-height: 1.7; margin-bottom: 12px; }
   .ww-modal input { width: 100%; border: 1px solid #d1d5db; border-radius: 8px; padding: 10px 12px; font-size: 14px; margin-bottom: 12px; outline: none; }
   .ww-modal input:focus { border-color: #0f766e; box-shadow: 0 0 0 3px rgba(15,118,110,.12); }
   .ww-modal .row { display: flex; gap: 8px; }
   .ww-modal .row button { flex: 1; }
-  .ww-buy-link { display: none; text-align: center; background: #0f766e; color: #fff; text-decoration: none; padding: 11px 12px; border-radius: 8px; font-size: 14px; font-weight: 600; margin-top: 10px; }
+  .ww-buy-link { display: block; text-align: center; background: #0f766e; color: #fff; text-decoration: none; padding: 11px 12px; border-radius: 8px; font-size: 14px; font-weight: 600; margin-top: 12px; }
   .ww-buy-link:hover { background: #115e59; }
+  .ww-sku-box { margin-top: 10px; padding: 10px 12px; background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 8px; font-size: 12px; color: #4b5563; line-height: 1.7; }
+  .ww-backup-pay { margin-top: 10px; border: 1px dashed #d1d5db; border-radius: 8px; padding: 8px 10px; background: #fafafa; }
+  .ww-backup-pay summary { cursor: pointer; font-size: 12px; color: #6b7280; font-weight: 500; }
+  .ww-backup-pay summary:hover { color: #374151; }
   .ww-qr { display: none; width: 160px; height: 160px; margin: 12px auto 0; object-fit: contain; }
   .ww-modal .hint { font-size: 12px; color: #6b7280; margin-top: 10px; line-height: 1.6; }
   .ww-modal .close-btn { background: #f3f4f6; color: #374151; }
@@ -328,8 +332,8 @@
 </div>
 
 <footer class="site-footer">
-  <p class="footer-support">关注与支持：<a class="support-link" href="https://afdian.com/a/wenwenMCP" target="_blank" rel="noopener noreferrer">爱发电 · 问问有文化</a> · <a id="ww-footer-pay-link" class="support-link" href="#" style="display:none;">支付宝扫码获取额度</a></p>
-  <p id="ww-footer-note" class="footer-note">公测体验中 · 网页端每日提供免费额度；申请内测 MCP / API 额度请联系 <a class="support-link" href="mailto:dobguski@gmail.com">dobguski@gmail.com</a>。</p>
+  <p class="footer-support">自助购卡：<a class="support-link" href="https://afdian.com/a/wenwenMCP?tab=shop" target="_blank" rel="noopener noreferrer">⚡ 爱发电电铺（付款自动秒发卡密）</a> · <a id="ww-footer-pay-link" class="support-link" href="#" style="display:none;">支付宝扫码（备用人工通道）</a></p>
+  <p id="ww-footer-note" class="footer-note">网页端每日免费 3 次；网页畅享卡与 MCP / REST API 次卡包均已在 <a class="support-link" href="https://afdian.com/a/wenwenMCP?tab=shop" target="_blank" rel="noopener noreferrer">爱发电电铺</a> 开放自助秒发，团队定制与咨询请联系 <a class="support-link" href="mailto:dobguski@gmail.com">dobguski@gmail.com</a>。</p>
   <p class="footer-links">
     <a href="https://github.com/dobguski/wenwen-core-mcp" target="_blank" rel="noopener noreferrer">GitHub · wenwen-core-mcp</a>
     · <a href="https://github.com/dobguski/timeline-v2" target="_blank" rel="noopener noreferrer">GitHub · timeline-v2</a>
@@ -796,7 +800,7 @@ async function runPlaceLookup() {
 
 <div id="ww-toolbar" style="position:fixed;right:20px;bottom:20px;z-index:9999;display:flex;gap:8px;align-items:center;">
   <span id="ww-quota" style="background:#1e293b;color:#f8fafc;padding:8px 12px;border-radius:8px;font-size:13px;display:none;"></span>
-  <button id="ww-buy-btn" style="display:none;background:#b45309;color:#fff;border:none;padding:9px 12px;border-radius:8px;font-size:13px;cursor:pointer;box-shadow:0 4px 12px rgba(180,83,9,.25);">💳 购买/升级</button>
+  <button id="ww-buy-btn" title="前往爱发电电铺自助购买（付款自动秒发卡密）" style="display:inline-block;background:#b45309;color:#fff;border:none;padding:9px 12px;border-radius:8px;font-size:13px;cursor:pointer;box-shadow:0 4px 12px rgba(180,83,9,.25);">💳 购买/升级</button>
   <button id="ww-unlock-btn" style="background:#0f766e;color:#fff;border:none;padding:9px 12px;border-radius:8px;font-size:13px;cursor:pointer;box-shadow:0 4px 12px rgba(15,118,110,.25);">🔑 口令解锁</button>
   <button id="ww-copy-btn" style="display:none;background:#2563eb;color:#fff;border:none;padding:9px 14px;border-radius:8px;font-size:13px;cursor:pointer;box-shadow:0 4px 12px rgba(37,99,235,.3);">📋 一键复制结果</button>
 </div>
@@ -810,15 +814,21 @@ async function runPlaceLookup() {
       <button id="ww-modal-save" class="btn-primary">解锁会话</button>
       <button id="ww-modal-clear" class="close-btn">退出解锁</button>
     </div>
-    <a id="ww-modal-buy" class="ww-buy-link" href="#" target="_blank" rel="noopener">💳 在爱发电购买月卡 / 次卡</a>
-    <div id="ww-pay-box" style="display:none; margin-top:10px;">
-      <img id="ww-modal-qr" class="ww-qr" alt="支付宝收款码" style="width:180px;height:180px;border:1px solid #e5e7eb;border-radius:8px;padding:4px;background:#fff;">
-      <div class="hint" style="text-align:left;">
-        <strong>支付宝扫码获取口令 / API 额度：</strong>扫码支付对应金额后，将付款截图与所选方案发送至 <a href="mailto:dobguski@gmail.com">dobguski@gmail.com</a>，24 小时内人工发送卡密：<br>
-        · 网页月卡 30 天 ¥19.9 / 年卡 365 天 ¥99（每日 50 次）<br>
-        · API 试用 500 次 ¥9.9 / 入门 1,000 次 ¥19.9 / 标准 5,000 次 ¥69<br>
-        · 团队定制 ¥199 起；已购口令请在下方输入解锁。
-      </div>
+    <a id="ww-modal-buy" class="ww-buy-link" href="https://afdian.com/a/wenwenMCP?tab=shop" target="_blank" rel="noopener noreferrer">⚡ 前往爱发电自助购买（付款自动秒发卡密）</a>
+    <div class="ww-sku-box">
+      <strong>爱发电自助商品（付款自动秒发卡密）：</strong><br>
+      · 网页畅享月卡（30天）¥19.9 / 年卡（365天）¥99（每日 50 次）<br>
+      · MCP / REST API：试用包 500 次 ¥9.9 / 入门包 1,000 次 ¥19.9 / 标准包 5,000 次 ¥69<br>
+      · 专业版 / 团队定制 ¥199/月起
+    </div>
+    <div id="ww-pay-box" style="display:none;">
+      <details id="ww-alipay-details" class="ww-backup-pay">
+        <summary>备用通道：无爱发电账号？展开支付宝扫码人工发卡</summary>
+        <img id="ww-modal-qr" class="ww-qr" alt="支付宝收款码" style="width:180px;height:180px;border:1px solid #e5e7eb;border-radius:8px;padding:4px;background:#fff;">
+        <div class="hint" style="text-align:left;">
+          <strong>支付宝扫码人工备用通道：</strong>扫码支付对应方案金额后，将付款截图与所选方案发送至 <a href="mailto:dobguski@gmail.com">dobguski@gmail.com</a>，24 小时内人工发送卡密；拿到口令后可在上方输入框直接解锁。
+        </div>
+      </details>
     </div>
     <div class="hint">网页口令仅用于本页面；MCP / REST 密钥请按说明配置到 AI 客户端。</div>
   </div>
@@ -827,7 +837,8 @@ async function runPlaceLookup() {
 <script>
 (function(){
   const _f = window.fetch;
-  const WW_CONFIG = { buy_url: '', buy_qr_url: '', alipay_qr_url: '', web_code_daily_limit: 50, available_tools: [] };
+  const DEFAULT_BUY_URL = 'https://afdian.com/a/wenwenMCP?tab=shop';
+  const WW_CONFIG = { buy_url: DEFAULT_BUY_URL, buy_qr_url: '', alipay_qr_url: '', web_code_daily_limit: 50, available_tools: [] };
 
   try { localStorage.removeItem('ww_unlock_code'); } catch (e) {}
 
@@ -870,17 +881,19 @@ async function runPlaceLookup() {
     const mask = document.getElementById('ww-modal-mask');
     const title = document.getElementById('ww-modal-title');
     const desc = document.getElementById('ww-modal-desc');
+    const alipayDetails = document.getElementById('ww-alipay-details');
+    if (alipayDetails) alipayDetails.open = (mode === 'pay');
     if (mode === 'pay') {
-      title.textContent = '获取口令 / API 额度';
-      desc.textContent = '支持支付宝扫码人工发卡（24 小时内发码）' + (WW_CONFIG.buy_url ? '，也可通过爱发电自助购买' : '') + '；已有口令请在下方输入解锁。';
+      title.textContent = '购买 / 升级额度';
+      desc.textContent = '推荐通过爱发电电铺自助购买，付款后自动秒发卡密；如不便使用爱发电，也可通过下方支付宝备用通道人工发卡。已有口令请直接粘贴解锁。';
     } else if (mode === 'quota') {
       const limitHit = detail && detail.includes('月卡');
       const rateHit = detail && detail.includes('过于频繁');
       title.textContent = rateHit ? '操作过于频繁' : (limitHit ? '网页月卡今日已达上限' : '今日免费额度已用完');
-      desc.textContent = detail || `今日免费额度已用完，明日 0 点重置；已有口令可在下方输入解锁每日 ${WW_CONFIG.web_code_daily_limit} 次使用。`;
+      desc.textContent = detail || `今日免费额度已用完，明日 0 点重置；可前往爱发电电铺自助购买（付款秒发卡密），已有口令请在下方输入解锁每日 ${WW_CONFIG.web_code_daily_limit} 次使用。`;
     } else {
       title.textContent = '口令解锁';
-      desc.textContent = detail || `输入网页口令可解锁每日 ${WW_CONFIG.web_code_daily_limit} 次使用（采用 HttpOnly 安全会话）。`;
+      desc.textContent = detail || `输入网页口令可解锁每日 ${WW_CONFIG.web_code_daily_limit} 次使用（采用 HttpOnly 安全会话）；尚未购卡可点击下方爱发电直链秒发卡密。`;
     }
     mask.classList.add('show');
     const input = document.getElementById('ww-modal-input');
@@ -892,9 +905,15 @@ async function runPlaceLookup() {
     if (mask) mask.classList.remove('show');
   }
 
+  const initialModalBuy = document.getElementById('ww-modal-buy');
+  if (initialModalBuy) {
+    initialModalBuy.href = withUtm(DEFAULT_BUY_URL);
+    initialModalBuy.style.display = 'block';
+  }
+
   fetch('/api/config').then(r => r.json()).then(cfg => {
     if (!cfg) return;
-    WW_CONFIG.buy_url = safeHttpUrl(cfg.buy_url || '');
+    WW_CONFIG.buy_url = safeHttpUrl(cfg.buy_url || DEFAULT_BUY_URL) || DEFAULT_BUY_URL;
     WW_CONFIG.buy_qr_url = safeHttpUrl(cfg.buy_qr_url || '');
     WW_CONFIG.alipay_qr_url = safeHttpUrl(cfg.alipay_qr_url || '');
     WW_CONFIG.available_tools = cfg.available_tools || [];

@@ -5,6 +5,8 @@
 
 **在线体验：** <https://wenwen.aeyoome.com>
 **Remote MCP 端点：** `https://wenwen.aeyoome.com/mcp`（Streamable HTTP）
+**爱发电自助购卡（付款自动秒发卡密）：** <https://afdian.com/a/wenwenMCP?tab=shop>
+**English Docs:** [English Quickstart & Overview](#english-quickstart--overview)
 
 ---
 
@@ -40,7 +42,7 @@
 
 ## 三、零依赖快速接入
 
-> 把 `YOUR_API_KEY` 替换为你的 `ww_live_...` 密钥。MCP 握手（`initialize`）与工具列表拉取（`tools/list`）免费、不扣次；只有实际调用工具（`tools/call`）时扣减 1 次额度。
+> 把 `YOUR_API_KEY` 替换为你的 `ww_live_...` 密钥（前往 [爱发电电铺](https://afdian.com/a/wenwenMCP?tab=shop) 自助购买，**付款后系统自动秒发卡密**）。MCP 握手（`initialize`）与工具列表拉取（`tools/list`）免费、不扣次；只有实际调用工具（`tools/call`）时扣减 1 次额度。
 
 ### 1. Claude Code（命令行）
 
@@ -130,12 +132,14 @@ MCP 客户端不会自动展示额度，建议在批量调用前后各查一次�
 | --- | --- | --- | --- |
 | **免费体验版** | 初次试用、偶发核查 | Web 端每日 3 次免费核查，次日 0 点重置 | 免费 |
 | **Web 畅享口令卡** | 编辑、教师、自媒体 | 网页端每日最多 **50 次**请求（每次最多 20 处引文），支持长文批量粘贴 | ¥19.9 / 30 天 · ¥99 / 365 天 |
-| **MCP 开发者次卡包** | AI 应用、Agent、插件开发者 | 专属 `ww_live_...` 密钥；MCP + REST API 双端通用；次数用完为止，不设到期日 | ¥9.9 / 500 次 · ¥19.9 / 1,000 次 · ¥69 / 5,000 次 |
+| **MCP / REST API 次卡包** | AI 应用、Agent、插件开发者 | 专属 `ww_live_...` 密钥；MCP + REST API 双端通用；次数用完为止，不设到期日 | ¥9.9 / 500 次（试用包） · ¥19.9 / 1,000 次（入门包） · ¥69 / 5,000 次（标准包） |
 | **专业版 / 团队定制** | 内容平台、出版机构、企业内训 | 每日 2,000 次高并发配额 + 专属支持 | ¥199 / 月起 |
 
 **额度说明：** 网页卡 **50 次/日**；API 次卡：500 次档 100 次/日，1,000 次档 200 次/日，5,000 次档 1,000 次/日；总次数不设到期日。
 
-**购买与咨询：** 打开 <https://wenwen.aeyoome.com>，点击右下角「💳 购买/升级」（或页脚「支付宝扫码获取额度」）查看支付宝收款码，扫码支付后发送付款截图与所选方案至 `dobguski@gmail.com`，24 小时内人工发送卡密；爱发电主页 <https://afdian.com/a/wenwenMCP>（认证通过后将开放自助商品）。MCP 次卡与团队方案同此渠道获取。
+**自助购买（推荐，付款自动秒发卡密）：** 前往爱发电电铺 <https://afdian.com/a/wenwenMCP?tab=shop> 选择网页畅享月/年卡或 MCP / REST API 次卡包，付款后系统自动秒发 `ww_web_...` 口令或 `ww_live_...` 密钥。
+
+**备用人工通道 & 团队定制：** 如不便使用爱发电，可打开 <https://wenwen.aeyoome.com> 点击页脚「支付宝扫码（备用人工通道）」（或在「🔑 口令解锁」弹窗中展开支付宝收款码），扫码支付后将付款截图与所选方案发送至 `dobguski@gmail.com`，24 小时内人工发卡；专业版 / 团队定制需求亦可通过邮箱联系。
 
 **计费说明：** MCP 握手（`initialize`）与工具列表拉取（`tools/list`）免费、不扣次；仅实际调用工具（`tools/call`）时扣减 1 次额度。REST API `/api/verify` 每次请求扣减 1 次（无论文中有无可核查引文）；单次请求最多核查 20 处引文，仍只扣 1 次。
 
@@ -166,7 +170,7 @@ uvicorn src.verify_api.app:app --reload --port 8000
 ```
 
 推荐通过环境变量 `WENWEN_MART_DB`（商业单库 `wenwen_mart_a.db`）与 `WENWEN_TRIGRAM_DB`（单篇诗文三字索引 `quote_trigram_poetry.db`）指定数据路径；未配置时兼容回退 `config/.env` 中的 `WORKS_DB_PATH` / `POEMS_DB_PATH`。
-网页端购买入口由 `WENWEN_BUY_URL` / `WENWEN_BUY_QR_URL` / `WENWEN_ALIPAY_QR_URL` 注入；`WENWEN_BUY_URL` 留空时进入公测/人工发卡模式（展示内置支付宝收款码 `/alipay-qr.jpg`，不跳转未就绪的第三方商品页）。
+网页端购买入口由 `WENWEN_BUY_URL` / `WENWEN_BUY_QR_URL` / `WENWEN_ALIPAY_QR_URL` 注入；`WENWEN_BUY_URL` 留空时默认指向爱发电电铺 `https://afdian.com/a/wenwenMCP?tab=shop`（付款自动秒发卡密），同时保留内置支付宝收款码 `/alipay-qr.jpg` 作为备用人工通道。
 
 > **注意**：本仓库**不包含数据库文件**。克隆后若没有自备数据快照，`verify_quote` 等工具无法运行；
 > 可以直接使用托管端点 `https://wenwen.aeyoome.com/mcp`，或向项目方申请数据授权。
@@ -177,6 +181,74 @@ uvicorn src.verify_api.app:app --reload --port 8000
 # 复制示例并按需填入真实 IP / 密钥前缀 / 口令
 copy config\privacy_denylist.example.txt config\privacy_denylist.txt
 python scripts/privacy_check.py
+```
+
+---
+
+## English Quickstart & Overview
+
+**Wenwen Culture MCP** (`wenwen-core-mcp`) is a deterministic, read-only **Classical Chinese poetry & quote verification MCP server** built to stop LLMs from fabricating or misattributing classical Chinese quotes.
+
+- **Web App (3 free checks/day):** <https://wenwen.aeyoome.com>
+- **Remote MCP Endpoint (Streamable HTTP):** `https://wenwen.aeyoome.com/mcp`
+- **Instant Self-Service API Keys & Web Passes (Afdian Shop):** <https://afdian.com/a/wenwenMCP?tab=shop> *(automated instant key delivery upon payment)*
+- **Data Scope (Commercial-Safe Open-Core):** ~603K deduplicated public-domain classical Chinese poems & literary works and ~24.9K historical figure profiles (public-domain texts + Wikidata CC0; zero NC-licensed tables). Source code is Apache-2.0; hosted index & compute are operated by the maintainer.
+
+### Core MCP Tools (4 Deterministic Read-Only Tools)
+
+| Tool | Purpose | Key Output |
+| --- | --- | --- |
+| `verify_quote` | Verify Classical Chinese quote authenticity, character-level diffs, and author attribution | `match_type` (`exact` / `fuzzy_diff` / `author_mismatch` / `not_found`), `diff_spans`, canonical text & source locators |
+| `search_works` | Search public-domain poems & literary works by author, title, dynasty, or keywords | Work list, 120-char excerpts, work IDs & source locators |
+| `get_person_profile` | Look up historical figure baseline profiles | Dynasty, courtesy/art names, lifespan (Wikidata CC0 checked), birthplace, QID, bio & representative works |
+| `check_entity_ambiguity` | Disambiguate historical figures sharing the same name or alias | Candidate list with Wikidata QID, lifespan & work counts |
+
+### Quickstart Snippets (Zero Local Setup)
+
+> Purchase a dual-use `ww_live_...` API key (works on both MCP & REST, never expires) via **Afdian Self-Service Shop** (<https://afdian.com/a/wenwenMCP?tab=shop>, instant automated delivery: Trial 500 calls ¥9.9 / Starter 1,000 calls ¥19.9 / Standard 5,000 calls ¥69; Web Passes ¥19.9/30d or ¥99/365d; Pro/Team from ¥199/mo). MCP `initialize` and `tools/list` are free (0 credits); only `tools/call` consumes 1 credit. Manual Alipay backup & enterprise inquiries: `dobguski@gmail.com`.
+
+#### Claude Code (CLI)
+
+```bash
+claude mcp add --transport http wenwen-culture \
+  https://wenwen.aeyoome.com/mcp \
+  --header "Authorization: Bearer YOUR_API_KEY"
+```
+
+#### Cursor / Claude Desktop (`~/.cursor/mcp.json` or `claude_desktop_config.json`)
+
+```json
+{
+  "mcpServers": {
+    "wenwen-culture": {
+      "type": "http",
+      "url": "https://wenwen.aeyoome.com/mcp",
+      "headers": {
+        "Authorization": "Bearer YOUR_API_KEY"
+      }
+    }
+  }
+}
+```
+
+#### Cherry Studio
+
+Go to **Settings → MCP Servers → Add**, select **Streamable HTTP**:
+
+- **URL:** `https://wenwen.aeyoome.com/mcp`
+- **Header:** `Authorization: Bearer YOUR_API_KEY`
+
+#### REST API (Same `ww_live_...` Key)
+
+```bash
+curl -X POST https://wenwen.aeyoome.com/api/verify \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer YOUR_API_KEY" \
+  -d '{"text":"苏轼曾写过“人生若只如初见”"}'
+
+# Check remaining quota (0 credits consumed)
+curl https://wenwen.aeyoome.com/api/quota \
+  -H "Authorization: Bearer YOUR_API_KEY"
 ```
 
 ---

@@ -49,6 +49,7 @@ from src.verify_api.quota import (
 )
 
 WEB_SESSION_COOKIE = "ww_web_session"
+DEFAULT_BUY_URL = "https://afdian.com/a/wenwenMCP?tab=shop"
 _FALLBACK_TOOL_NAMES = {
     "verify_quote",
     "search_works",
@@ -776,10 +777,15 @@ def healthz() -> JSONResponse:
 def public_config() -> dict[str, Any]:
     """公开的前端配置：购买入口、免费额度与可用工具列表。"""
     eng = get_default_engine()
+    raw_buy_url = os.getenv("WENWEN_BUY_URL", "").strip()
+    if not raw_buy_url or raw_buy_url.rstrip("/") == "https://afdian.com/a/wenwenMCP":
+        buy_url = DEFAULT_BUY_URL
+    else:
+        buy_url = raw_buy_url
     alipay_env = os.getenv("WENWEN_ALIPAY_QR_URL", "").strip()
     alipay_qr_url = alipay_env or ("/alipay-qr.jpg" if ALIPAY_QR_FILE.exists() else "")
     return {
-        "buy_url": os.getenv("WENWEN_BUY_URL", "").strip(),
+        "buy_url": buy_url,
         "buy_qr_url": os.getenv("WENWEN_BUY_QR_URL", "").strip(),
         "alipay_qr_url": alipay_qr_url,
         "free_daily_limit": DAILY_LIMIT,
@@ -1009,7 +1015,7 @@ def _consume_web_quota(request: Request, response: Response) -> dict[str, Any]:
             else:
                 detail = (
                     f"今日免费使用额度（{quota_info['limit']}次）已用完。"
-                    "明日 0 点自动重置，已有口令可点击右下角「🔑 口令解锁」。"
+                    "明日 0 点自动重置；可前往爱发电电铺自助购卡（付款秒发卡密），已有口令请直接粘贴解锁。"
                 )
             raise HTTPException(status_code=429, detail=detail)
     return quota_info
@@ -1104,7 +1110,8 @@ def verify_article(req: VerifyRequest, request: Request = None, response: Respon
             if not quota_info["allowed"]:
                 detail = (
                     f"今日免费核查额度（{quota_info['limit']}次）已用完。"
-                    "请配置 Authorization: Bearer ww_live_... 密钥或前往网页端升级。"
+                    f"请前往爱发电电铺（{DEFAULT_BUY_URL}）自助获取 ww_live_... 密钥（付款秒发），"
+                    "并配置 Authorization: Bearer ww_live_... 请求头。"
                 )
                 raise HTTPException(status_code=429, detail=detail)
 
