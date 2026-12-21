@@ -174,6 +174,7 @@
     <div class="panel">
       <div class="sub-tabs">
         <button class="sub-tab active" id="dModeImagery" onclick="setDiscoverMode('imagery')">按意象组合寻诗（72万索引）</button>
+        <button class="sub-tab" id="dModeSemantic" onclick="setDiscoverMode('semantic')">按白话意境语义寻诗（6.5万向量）</button>
         <button class="sub-tab" id="dModeWorks" onclick="setDiscoverMode('works')">按作者 / 题名 / 关键词寻诗</button>
       </div>
 
@@ -207,6 +208,39 @@
         </div>
         <div class="actions">
           <button class="btn-primary" id="imageryBtn" onclick="runImagerySearch()">按意象寻作品</button>
+        </div>
+      </div>
+
+      <div id="discoverSemanticBox" style="display:none;">
+        <div class="chips">
+          <span class="chip" onclick="quickSemantic('羁旅思乡，孤舟残月','poems')">羁旅思乡 · 孤舟残月</span>
+          <span class="chip" onclick="quickSemantic('秋风落叶，萧瑟凄凉，登高感秋','all')">秋风落叶 · 登高感秋</span>
+          <span class="chip" onclick="quickSemantic('边塞大漠，铁马冰河，建功立业','famous_lines')">边塞大漠 · 铁马冰河</span>
+          <span class="chip" onclick="quickSemantic('知行合一，修身齐家，君子立身之道','classic_passages')">修身齐家 · 典籍原句</span>
+        </div>
+        <div class="field-group">
+          <label class="field-label">用白话描述想找的画面、情绪或典籍思想</label>
+          <input id="semanticInput" class="field-input" type="text" placeholder="例如：想找一首描写秋天落叶凄凉、游子思乡的古诗">
+        </div>
+        <div class="field-row">
+          <div class="field-group">
+            <label class="field-label">检索范围</label>
+            <select id="semanticScope" class="field-select">
+              <option value="all" selected>名句 + 精选诗词 + 典籍（综合）</option>
+              <option value="poems">精选 5 万首经典诗词</option>
+              <option value="famous_lines">5,000 条千古名句</option>
+              <option value="classic_passages">1 万段经史子集典籍</option>
+            </select>
+          </div>
+          <div class="field-group">
+            <label class="field-label">返回条数</label>
+            <select id="semanticLimit" class="field-select">
+              <option value="8" selected>8 条</option><option value="12">12 条</option>
+            </select>
+          </div>
+        </div>
+        <div class="actions">
+          <button class="btn-primary" id="semanticBtn" onclick="runSemanticSearch()">按意境语义查找</button>
         </div>
       </div>
 
@@ -361,10 +395,11 @@ function setVerifyMode(mode) {
 }
 
 function setDiscoverMode(mode) {
-  document.getElementById('dModeImagery').classList.toggle('active', mode === 'imagery');
-  document.getElementById('dModeWorks').classList.toggle('active', mode === 'works');
-  document.getElementById('discoverImageryBox').style.display = mode === 'imagery' ? 'block' : 'none';
-  document.getElementById('discoverWorksBox').style.display = mode === 'works' ? 'block' : 'none';
+  ['imagery', 'semantic', 'works'].forEach(m => {
+    const idCap = m.charAt(0).toUpperCase() + m.slice(1);
+    document.getElementById('dMode' + idCap).classList.toggle('active', m === mode);
+    document.getElementById('discover' + idCap + 'Box').style.display = m === mode ? 'block' : 'none';
+  });
 }
 
 function setKnowledgeMode(mode) {
@@ -384,6 +419,7 @@ function fillSample() {
 }
 function fillClassic(q, b) { document.getElementById('classicQuote').value = q; document.getElementById('classicBook').value = b; }
 function quickImagery(im, dy) { document.getElementById('imageryInput').value = im; document.getElementById('imageryDynasty').value = dy; runImagerySearch(); }
+function quickSemantic(q, sc) { document.getElementById('semanticInput').value = q; document.getElementById('semanticScope').value = sc || 'all'; runSemanticSearch(); }
 function quickWork(a, q, d) { document.getElementById('workAuthor').value = a; document.getElementById('workQuery').value = q; document.getElementById('workDynasty').value = d; runWorksSearch(); }
 function quickSchool(n) { document.getElementById('schoolName').value = n; runSchoolLookup(); }
 function quickPerson(n) { document.getElementById('personName').value = n; document.getElementById('personDynasty').value = ''; runPersonLookup(); }
@@ -595,6 +631,47 @@ async function runImagerySearch() {
     setCopyMarkdown(md.join('\n'), '📋 复制寻诗清单');
   } finally {
     btn.disabled = false; btn.innerText = '按意象寻作品';
+  }
+}
+
+async function runSemanticSearch() {
+  const query = document.getElementById('semanticInput').value.trim();
+  if (!query) return alert('请用白话描述想找的意境、画面或主题');
+  const scope = document.getElementById('semanticScope').value || 'all';
+  const limit = Number(document.getElementById('semanticLimit').value || 8);
+  const btn = document.getElementById('semanticBtn');
+  btn.disabled = true; btn.innerText = '正在进行语义向量检索...';
+  try {
+    const res = await callWebTool('search_poetry_by_meaning', { query, scope, limit });
+    if (!res) return;
+    const items = (res.data && res.data.items) || [];
+    const locs = res.locators || [];
+    document.getElementById('discoverMeta').innerText = `语义命中 ${items.length} 条 · ${res.meta ? res.meta.latency_ms : '-'} ms`;
+    const box = document.getElementById('discoverResults');
+    if (!items.length) {
+      box.innerHTML = `<div class="empty">${escapeHtml((res.coverage_warning || ['未找到相近意境的诗文或典籍，请换个表达试试']).join('；'))}</div>`;
+      setCopyMarkdown('');
+      return;
+    }
+    const kindLabels = { famous_line: '千古名句', poem: '经典诗文', classic_passage: '典籍原段' };
+    const md = [`# 语义意境寻诗：${query}`, ''];
+    box.innerHTML = items.map((it, idx) => {
+      const kLabel = kindLabels[it.kind] || '公版文献';
+      const title = it.title || it.book_title || '无题';
+      const author = it.author || '佚名';
+      const sub = it.chapter_title ? ` · ${it.chapter_title}` : (it.dynasty ? ` · ${it.dynasty}` : '');
+      const url = it.evidence_url || (locs[idx] && locs[idx].evidence_url) || '';
+      md.push(`${idx + 1}. [${kLabel}] ${author}《${title}》${sub} — ${(it.text || '').replace(/\s+/g, ' ')}`);
+      return `<div class="card ok">
+        <div class="card-head"><span class="badge ok">${escapeHtml(kLabel)}</span><span style="font-size:12px;color:#6b7280;">语义相近度 ${(Number(it.score || 0) * 100).toFixed(1)}%</span></div>
+        <div class="quote-text">《${escapeHtml(title)}》 · ${escapeHtml(author)}${escapeHtml(sub)}</div>
+        <div class="detail">${escapeHtml(it.text || '')}</div>
+        <div class="locator">出处：${escapeHtml(author)}《${escapeHtml(title)}》${safeEvidenceLink(url, '查看全篇详情 ↗')}</div>
+      </div>`;
+    }).join('');
+    setCopyMarkdown(md.join('\n'), '📋 复制语义寻诗清单');
+  } finally {
+    btn.disabled = false; btn.innerText = '按意境语义查找';
   }
 }
 

@@ -96,6 +96,7 @@ class WenwenEngine:
         classics_trigram_db: str | Path | None = None,
         imagery_mart_db: str | Path | None = None,
         geo_mart_db: str | Path | None = None,
+        semantic_dir: str | Path | None = None,
         license_profile: str = "commercial",
         hub_base_url: str | None = None,
         snapshot_version: str | None = None,
@@ -121,6 +122,16 @@ class WenwenEngine:
         self.classics_trigram_db = _opt_path(classics_trigram_db, "WENWEN_CLASSICS_TRIGRAM_DB")
         self.imagery_mart_db = _opt_path(imagery_mart_db, "WENWEN_IMAGERY_MART_DB")
         self.geo_mart_db = _opt_path(geo_mart_db, "WENWEN_GEO_MART_DB")
+        self.semantic_dir = _opt_path(semantic_dir, "WENWEN_SEMANTIC_DIR")
+        self._semantic_index = None
+        if self.semantic_dir is not None:
+            try:
+                from .semantic import SemanticSearchIndex
+                cand = SemanticSearchIndex(self.semantic_dir)
+                if cand.is_ready():
+                    self._semantic_index = cand
+            except Exception:
+                self._semantic_index = None
 
     def capabilities(self) -> dict[str, bool]:
         return {
@@ -128,6 +139,7 @@ class WenwenEngine:
             "classics": bool(self.classics_mart_db and self.classics_mart_db.exists()),
             "imagery": bool(self.imagery_mart_db and self.imagery_mart_db.exists()),
             "geo": bool(self.geo_mart_db and self.geo_mart_db.exists()),
+            "semantic": bool(self._semantic_index is not None),
         }
 
     def available_tools(self) -> list[str]:
@@ -139,6 +151,8 @@ class WenwenEngine:
             tools.extend(["search_by_imagery", "get_literary_school"])
         if caps["geo"]:
             tools.append("resolve_historical_place")
+        if caps["semantic"]:
+            tools.append("search_poetry_by_meaning")
         return tools
 
     # ── Core 4 tools (Phase 0 基线，100% 兼容) ─────────────────────────────────
@@ -1198,6 +1212,36 @@ class WenwenEngine:
             snapshot_version=self.snapshot_version,
         )
 
+    def search_poetry_by_meaning(
+        self,
+        query: str,
+        scope: str = "all",
+        limit: int = 8,
+    ) -> dict[str, Any]:
+        """按白话意境或主题语义检索公版名句、精选诗词与经史典籍片段（与确定性核查隔离）。"""
+        if self._semantic_index is None:
+            t0 = time.perf_counter()
+            return make_response(
+                "error",
+                {"message": "语义向量索引未挂载（需配置 WENWEN_SEMANTIC_DIR）"},
+                [],
+                [],
+                t0,
+                license_profile=self.license_profile,
+                snapshot_version=self.snapshot_version,
+            )
+        return self._semantic_index.search(
+            query=query,
+            scope=scope,
+            limit=limit,
+            works_db=self.works_db,
+            imagery_mart_db=self.imagery_mart_db,
+            classics_mart_db=self.classics_mart_db,
+            license_profile=self.license_profile,
+            hub_base_url=self.hub_base_url,
+            snapshot_version=self.snapshot_version,
+        )
+
     # ── 统一工具分发（供 MCP / REST / Ask-V3 复用）──────────────────────────────
 
     def dispatch(self, tool_name: str, arguments: Optional[dict[str, Any]] = None) -> dict[str, Any]:
@@ -1262,6 +1306,12 @@ class WenwenEngine:
                 name=str(args.get("name", "")),
                 dynasty=args.get("dynasty"),
                 limit=int(args.get("limit", 10)),
+            )
+        if tool_name == "search_poetry_by_meaning":
+            return self.search_poetry_by_meaning(
+                query=str(args.get("query", "")),
+                scope=str(args.get("scope", "all")),
+                limit=int(args.get("limit", 8)),
             )
         raise ValueError(f"未实现的工具路由: {tool_name}")
 

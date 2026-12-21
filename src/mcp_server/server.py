@@ -120,6 +120,20 @@ def create_mcp_server(engine: Optional[WenwenEngine] = None) -> FastMCP:
                 indent=2,
             )
 
+    if "search_poetry_by_meaning" in enabled:
+        @server.tool()
+        def search_poetry_by_meaning(
+            query: str,
+            scope: str = "all",
+            limit: int = 8,
+        ) -> str:
+            """按白话意境或主题语义检索公版名句、精选古诗文与经史典籍片段（scope 可选 all / famous_lines / poems / classic_passages）。"""
+            return json.dumps(
+                eng.search_poetry_by_meaning(query, scope, limit),
+                ensure_ascii=False,
+                indent=2,
+            )
+
     return server
 
 
