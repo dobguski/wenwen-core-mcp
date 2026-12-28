@@ -1,0 +1,16 @@
+# Smithery configuration for Wenwen Culture Verifier (Remote Streamable HTTP)
+runtime: "remote"
+remote:
+  url: "https://wenwen.aeyoome.com/mcp"
+  transport: "streamable-http"
+  headers:
+    Authorization: "Bearer {{apiKey}}"
+configSchema:
+  type: object
+  required:
+    - apiKey
+  properties:
+    apiKey:
+      type: string
+      title: "Wenwen API Key (ww_live_...)"
+      description: "API key for Wenwen Culture Verifier. Purchase at https://afdian.com/a/wenwenMCP?tab=shop or contact dobguski@gmail.com"

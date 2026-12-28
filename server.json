@@ -1,0 +1,26 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-10-17/server.schema.json",
+  "name": "io.github.DobGuski/wenwen-core-mcp",
+  "title": "问问有文化 (Wenwen Culture Verifier)",
+  "description": "Deterministic Chinese classical literature, poetry, historical figures, and ancient place-name verification MCP server. Eliminates LLM citation hallucinations with character-level diffs and source anchors.",
+  "version": "0.1.0",
+  "websiteUrl": "https://wenwen.aeyoome.com",
+  "repository": {
+    "url": "https://github.com/DobGuski/wenwen-core-mcp",
+    "source": "github"
+  },
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://wenwen.aeyoome.com/mcp",
+      "headers": [
+        {
+          "name": "Authorization",
+          "description": "Bearer API key (format: Bearer ww_live_...). Get a key at https://afdian.com/a/wenwenMCP?tab=shop",
+          "isRequired": true,
+          "isSecret": true
+        }
+      ]
+    }
+  ]
+}

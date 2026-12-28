@@ -1,0 +1,278 @@
+openapi: 3.0.1
+info:
+  title: 问问有文化 · 文史引文核查与检索 API
+  description: |
+    面向大模型、Agent 与写作工具的确定性文史查证引擎（商业合规底座 Mart-A，零非商数据）。
+    获取密钥（ww_live_...）：https://afdian.com/a/wenwenMCP?tab=shop
+    联系邮箱：dobguski@gmail.com
+  version: 0.1.0
+  contact:
+    name: VOID Culture
+    email: dobguski@gmail.com
+    url: https://wenwen.aeyoome.com
+servers:
+  - url: https://wenwen.aeyoome.com
+    description: 问问有文化线上生产端点
+security:
+  - BearerAuth: []
+  - ApiKeyAuth: []
+paths:
+  /api/verify:
+    post:
+      operationId: verifyArticleQuotes
+      summary: 长文/句段古诗文引文自动抽取与批量核查
+      description: 自动识别正文中的引号诗句及前文作者，逐条返回真伪判定（exact/fuzzy_diff/author_mismatch/not_found）、逐字差异 diff 与出处锚点。支持无 Key 每日免费体验或 Bearer ww_live_... 密钥。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - text
+              properties:
+                text:
+                  type: string
+                  description: 待核查的中文文案或包含古诗文引用的段落
+                  example: 苏轼曾写过“人生若只如初见”
+      responses:
+        "200":
+          description: 核查结果
+          content:
+            application/json:
+              schema:
+                type: object
+  /api/tools/verify_quote:
+    post:
+      operationId: verifyQuote
+      summary: 单条古诗文名句核查
+      description: 核查古诗文、名句的原文真伪、逐字错漏及作者归属，返回标准原文、差异与出处锚点。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - quote
+              properties:
+                quote:
+                  type: string
+                  description: 待核查的古诗文或名句
+                claimed_author:
+                  type: string
+                  description: 声称的作者（可选，用于检测张冠李戴）
+                claimed_title:
+                  type: string
+                  description: 声称的篇名（可选）
+                top_k:
+                  type: integer
+                  default: 3
+                  description: 返回最匹配候选数量
+      responses:
+        "200":
+          description: 核查结果
+  /api/tools/search_works:
+    post:
+      operationId: searchWorks
+      summary: 检索公版古诗文作品
+      description: 按作者、题名、朝代或正文关键词确定性检索公版诗词与单篇诗文作品。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                query:
+                  type: string
+                  description: 正文关键词（可选）
+                author:
+                  type: string
+                  description: 作者名（可选）
+                title:
+                  type: string
+                  description: 作品题名（可选）
+                dynasty:
+                  type: string
+                  description: 朝代（可选）
+                limit:
+                  type: integer
+                  default: 10
+      responses:
+        "200":
+          description: 作品列表
+  /api/tools/get_person_profile:
+    post:
+      operationId: getPersonProfile
+      summary: 查询历史人物基础档案
+      description: 查询历史人物朝代、字号、生卒、籍贯、Wikidata QID、简介与代表作。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - name
+              properties:
+                name:
+                  type: string
+                  description: 历史人物姓名
+                dynasty:
+                  type: string
+                  description: 朝代（可选，用于消歧）
+                figure_id:
+                  type: string
+                  description: 人物 ID（可选）
+      responses:
+        "200":
+          description: 人物档案
+  /api/tools/check_entity_ambiguity:
+    post:
+      operationId: checkEntityAmbiguity
+      summary: 同名历史人物消歧
+      description: 对同名或同字号历史人物进行消歧，返回候选实体列表。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - name
+              properties:
+                name:
+                  type: string
+                  description: 待消歧的人名或字号
+                limit:
+                  type: integer
+                  default: 5
+      responses:
+        "200":
+          description: 候选人物列表
+  /api/tools/verify_classic_quote:
+    post:
+      operationId: verifyClassicQuote
+      summary: 经史子集典籍原句核查
+      description: 核查公版经史子集典籍原句与史书出处，返回书名、篇目、原文片段与逐字差异。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - quote
+              properties:
+                quote:
+                  type: string
+                  description: 待核查的典籍原句
+                book_title:
+                  type: string
+                  description: 典籍书名（可选）
+                top_k:
+                  type: integer
+                  default: 3
+      responses:
+        "200":
+          description: 典籍核查结果
+  /api/tools/search_by_imagery:
+    post:
+      operationId: searchByImagery
+      summary: 按诗词意象交集检索作品
+      description: 按多个诗词意象交集（如 ["明月", "故乡"]）检索带出处与名句摘录的古诗文作品。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - imageries
+              properties:
+                imageries:
+                  type: array
+                  items:
+                    type: string
+                  description: 诗词意象词列表
+                dynasty:
+                  type: string
+                  description: 朝代（可选）
+                limit:
+                  type: integer
+                  default: 10
+      responses:
+        "200":
+          description: 意象检索结果
+  /api/tools/resolve_historical_place:
+    post:
+      operationId: resolveHistoricalPlace
+      summary: 历史地名古今对照消解
+      description: 将古地名换算为今地名、省区、经纬度坐标与历史别名。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - name
+              properties:
+                name:
+                  type: string
+                  description: 古地名
+                dynasty:
+                  type: string
+                  description: 朝代（可选）
+                limit:
+                  type: integer
+                  default: 10
+      responses:
+        "200":
+          description: 地名消解结果
+  /api/tools/search_poetry_by_meaning:
+    post:
+      operationId: searchPoetryByMeaning
+      summary: 按白话意境语义检索古诗文与典籍
+      description: 根据白话意境或主题语义检索公版名句、精选古诗文与经史典籍片段。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - query
+              properties:
+                query:
+                  type: string
+                  description: 白话意境或主题描述
+                scope:
+                  type: string
+                  enum: [all, famous_lines, poems, classic_passages]
+                  default: all
+                limit:
+                  type: integer
+                  default: 8
+      responses:
+        "200":
+          description: 语义检索结果
+  /api/quota:
+    get:
+      operationId: getQuota
+      summary: 查询 API Key 剩余额度
+      description: 查询当前 ww_live_... 密钥剩余额度，不扣减调用次数。
+      responses:
+        "200":
+          description: 额度信息
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: ww_live_...
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
