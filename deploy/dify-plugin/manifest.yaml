@@ -1,0 +1,29 @@
+version: 0.1.0
+type: plugin
+author: dobguski
+name: wenwen_culture
+label:
+  en_US: Wenwen Culture Verifier
+description:
+  en_US: Deterministic Chinese classical literature, poetry, and classics verification engine that eliminates LLM citation hallucinations.
+icon: _assets/icon.svg
+resource:
+  memory: 268435456
+  permission:
+    tool:
+      enabled: true
+plugins:
+  tools:
+    - provider/wenwen.yaml
+meta:
+  version: 0.1.0
+  arch:
+    - amd64
+    - arm64
+  runner:
+    language: python
+    version: "3.12"
+    entrypoint: main
+network:
+  domains:
+    - wenwen.aeyoome.com

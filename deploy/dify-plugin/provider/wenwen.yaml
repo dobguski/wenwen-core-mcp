@@ -1,0 +1,27 @@
+identity:
+  author: dobguski
+  name: wenwen_culture
+  label:
+    en_US: Wenwen Culture Verifier
+  description:
+    en_US: Deterministic Chinese classical literature, poetry, and classics verification engine.
+  icon: icon.svg
+credentials_for_provider:
+  api_key:
+    type: secret-input
+    required: true
+    label:
+      en_US: Wenwen API Key
+    placeholder:
+      en_US: Enter your ww_live_... API key
+    help:
+      en_US: Obtain a ww_live_... key at https://afdian.com/a/wenwenMCP?tab=shop
+    url: https://afdian.com/a/wenwenMCP?tab=shop
+tools:
+  - tools/verify_article.yaml
+  - tools/verify_quote.yaml
+  - tools/verify_classic_quote.yaml
+  - tools/search_poetry_by_meaning.yaml
+extra:
+  python:
+    source: provider/wenwen.py

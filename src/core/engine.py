@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sqlite3
 import time
 from pathlib import Path
@@ -47,6 +48,48 @@ CORE_TOOLS = (
     "get_person_profile",
     "check_entity_ambiguity",
 )
+
+
+_QUOTE_PATTERN = re.compile(
+    r"(?:(?P<author>[\u4e00-\u9fa5]{2,4}?)(?:曾说|说过|说|写过|写道|云|诗云|词云|曾写|的《[^》]+》中写道|的))?"
+    r"(?:"
+    r"“(?P<q1>[^”]{4,80})”|"
+    r"‘(?P<q2>[^’]{4,80})’|"
+    r"「(?P<q3>[^」]{4,80})」|"
+    r"『(?P<q4>[^』]{4,80})』|"
+    r"\"(?P<q5>[^\"]{4,80})\"|"
+    r"'(?P<q6>[^']{4,80})'"
+    r")"
+)
+_STOP_AUTHORS = {"有人", "古人", "俗话", "成语", "诗句", "名言", "曾经", "写道", "其中", "所谓"}
+
+
+def extract_quotes_from_text(text: str, max_quotes: int = 20) -> list[tuple[str, str | None]]:
+    """从长文中抽取引号引文及前文声称作者（去重、限流）。"""
+    extracted: list[tuple[str, str | None]] = []
+    seen_quotes: set[str] = set()
+    for m in _QUOTE_PATTERN.finditer(text):
+        if len(extracted) >= max_quotes:
+            break
+        quote = next((m.group(k) for k in ("q1", "q2", "q3", "q4", "q5", "q6") if m.group(k)), "").strip()
+        if not quote or quote in seen_quotes:
+            continue
+        seen_quotes.add(quote)
+        author = m.group("author")
+        if author in _STOP_AUTHORS:
+            author = None
+        extracted.append((quote, author))
+
+    if not extracted and len(text) <= 80:
+        pm = re.match(
+            r"^(?P<author>[\u4e00-\u9fa5]{2,4}?)(?:的诗句|的词句|的名句|的诗|的词|写过|写道|曾说|说过|说|云|的)[，,：:\s]*",
+            text,
+        )
+        author = pm.group("author") if pm and pm.group("author") not in _STOP_AUTHORS else None
+        clean_q = text[pm.end():].strip() if pm else text
+        if clean_q:
+            extracted.append((clean_q, author))
+    return extracted
 
 
 def _opt_path(explicit: str | Path | None, env_name: str, fallback: str | Path | None = None) -> Path | None:
@@ -1313,7 +1356,190 @@ class WenwenEngine:
                 scope=str(args.get("scope", "all")),
                 limit=int(args.get("limit", 8)),
             )
+        if tool_name == "audit_cultural_text":
+            return self.audit_cultural_text(
+                text=str(args.get("text", "")),
+                check_figures=args.get("check_figures"),
+                check_places=args.get("check_places"),
+                max_quotes=int(args.get("max_quotes", 20)),
+            )
         raise ValueError(f"未实现的工具路由: {tool_name}")
+
+    def audit_cultural_text(
+        self,
+        text: str,
+        check_figures: Optional[list[str]] = None,
+        check_places: Optional[list[str]] = None,
+        max_quotes: int = 20,
+    ) -> dict[str, Any]:
+        """长文/脚本综合文史体检：引文抽取 + 诗文/典籍核查 + 人物消歧 + 地名消解。"""
+        t0 = time.perf_counter()
+        clean_input = (text or "").strip()
+        if not clean_input:
+            return make_response(
+                "error",
+                {"message": "待体检文本不能为空"},
+                [],
+                [],
+                t0,
+                license_profile=self.license_profile,
+                snapshot_version=self.snapshot_version,
+            )
+
+        caps = self.capabilities()
+        extracted = extract_quotes_from_text(clean_input, max_quotes=max(1, min(int(max_quotes), 30)))
+        quote_items: list[dict[str, Any]] = []
+        issues: list[dict[str, Any]] = []
+        all_locators: list[dict[str, Any]] = []
+        seen_locs: set[str] = set()
+        stats = {
+            "total_quotes": 0,
+            "exact": 0,
+            "fuzzy_diff": 0,
+            "author_mismatch": 0,
+            "classic_match": 0,
+            "not_found": 0,
+        }
+        figure_candidates: list[str] = []
+        seen_figs: set[str] = set()
+
+        def _add_locators(locs: list[dict[str, Any]]) -> None:
+            for loc in locs[:2]:
+                ref = str(loc.get("anchor_ref") or loc.get("evidence_url") or "")
+                if ref and ref not in seen_locs and len(all_locators) < 20:
+                    seen_locs.add(ref)
+                    all_locators.append(loc)
+
+        for quote, author in extracted:
+            if author and author not in seen_figs:
+                seen_figs.add(author)
+                figure_candidates.append(author)
+
+            res = self.verify_quote(quote=quote, claimed_author=author, top_k=2)
+            m_type = res["data"].get("match_type", "not_found") if res.get("status") != "error" else "not_found"
+            source_kind = "poetry"
+            best = res["data"].get("best_match")
+            locs = res.get("locators", [])
+
+            if m_type == "not_found" and caps["classics"]:
+                cls_res = self.verify_classic_quote(quote=quote, top_k=2)
+                cls_type = cls_res["data"].get("match_type", "not_found") if cls_res.get("status") != "error" else "not_found"
+                if cls_type != "not_found":
+                    m_type = cls_type
+                    source_kind = "classic"
+                    best = cls_res["data"].get("best_match")
+                    locs = cls_res.get("locators", [])
+                    stats["classic_match"] += 1
+
+            stats["total_quotes"] += 1
+            if m_type in stats:
+                stats[m_type] += 1
+
+            _add_locators(locs)
+            item = {
+                "input_quote": quote,
+                "claimed_author": author,
+                "source_kind": source_kind,
+                "match_type": m_type,
+                "best_match": best,
+                "locators": locs[:2],
+            }
+            quote_items.append(item)
+
+            if m_type == "author_mismatch":
+                real_author = (best or {}).get("author") or "未知"
+                real_title = (best or {}).get("title") or ""
+                issues.append({
+                    "severity": "high",
+                    "category": "author_mismatch",
+                    "input_quote": quote,
+                    "message": f"作者归属错误：原文实出「{real_author}」《{real_title}》，非「{author}」。",
+                })
+            elif m_type == "fuzzy_diff":
+                issues.append({
+                    "severity": "medium",
+                    "category": "fuzzy_diff",
+                    "input_quote": quote,
+                    "diff_spans": (best or {}).get("diff_spans", []),
+                    "message": f"引文与标准原文存在字词差异：标准句为「{(best or {}).get('canonical_segment', '')}」。",
+                })
+            elif m_type == "not_found":
+                issues.append({
+                    "severity": "info",
+                    "category": "not_found",
+                    "input_quote": quote,
+                    "message": "公版诗文与典籍库未检索到该句原文，建议人工核查出处。",
+                })
+
+        for name in (check_figures or []):
+            clean_name = str(name).strip()
+            if clean_name and clean_name not in seen_figs:
+                seen_figs.add(clean_name)
+                figure_candidates.append(clean_name)
+
+        figures: list[dict[str, Any]] = []
+        for fname in figure_candidates[:10]:
+            amb = self.check_entity_ambiguity(fname, limit=3)
+            cands = amb.get("data", {}).get("candidates", []) if amb.get("status") != "error" else []
+            prof = self.get_person_profile(fname)
+            pdata = prof.get("data") if prof.get("status") != "error" else None
+            _add_locators(prof.get("locators", []))
+            figures.append({
+                "name": fname,
+                "ambiguous": len(cands) > 1,
+                "candidate_count": len(cands),
+                "profile": pdata,
+            })
+            if len(cands) > 1:
+                issues.append({
+                    "severity": "info",
+                    "category": "entity_ambiguity",
+                    "message": f"人物「{fname}」存在 {len(cands)} 个同名/同字号候选，建议上下文明确朝代。",
+                })
+
+        places: list[dict[str, Any]] = []
+        if caps["geo"] and check_places:
+            seen_places: set[str] = set()
+            for pname in check_places:
+                clean_p = str(pname).strip()
+                if not clean_p or clean_p in seen_places:
+                    continue
+                seen_places.add(clean_p)
+                pres = self.resolve_historical_place(clean_p, limit=3)
+                p_items = pres.get("data", {}).get("items", []) if pres.get("status") != "error" else []
+                _add_locators(pres.get("locators", []))
+                places.append({"name": clean_p, "matches": p_items})
+                if len(places) >= 10:
+                    break
+
+        lines = [
+            "### 文史体检报告",
+            f"- 引文核查：共 {stats['total_quotes']} 条（准确 {stats['exact']} / 字词差异 {stats['fuzzy_diff']} / 作者误署 {stats['author_mismatch']} / 未命中 {stats['not_found']}）",
+            f"- 核验人物：{len(figures)} 位；核验地名：{len(places)} 处",
+        ]
+        if issues:
+            lines.append("\n#### 发现的问题与建议")
+            for idx, iss in enumerate(issues, 1):
+                lines.append(f"{idx}. [{iss['severity']}] {iss['message']}")
+        else:
+            lines.append("\n- 未发现引文错漏或作者误署。")
+
+        return make_response(
+            "ok",
+            {
+                "summary": stats,
+                "issues": issues,
+                "items": quote_items,
+                "figures": figures,
+                "places": places,
+                "report_markdown": "\n".join(lines),
+            },
+            all_locators,
+            [],
+            t0,
+            license_profile=self.license_profile,
+            snapshot_version=self.snapshot_version,
+        )
 
 
 _DEFAULT_ENGINE: WenwenEngine | None = None

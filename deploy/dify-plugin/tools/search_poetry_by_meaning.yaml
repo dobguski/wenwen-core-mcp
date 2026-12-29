@@ -1,0 +1,56 @@
+identity:
+  name: search_poetry_by_meaning
+  author: dobguski
+  label:
+    en_US: Search Poetry by Meaning
+description:
+  human:
+    en_US: Semantic search for Chinese classical verses and passages using plain-language descriptions.
+  llm:
+    en_US: Use this tool when the user describes a theme, mood, or meaning in plain language and wants matching Chinese classical poetry or classic passages.
+parameters:
+  - name: query
+    type: string
+    required: true
+    label:
+      en_US: Semantic Query
+    human_description:
+      en_US: Plain-language description of the meaning, theme, or imagery.
+    llm_description: Plain-language description of the desired poetic meaning or theme.
+    form: llm
+  - name: scope
+    type: select
+    required: false
+    default: all
+    label:
+      en_US: Scope
+    human_description:
+      en_US: Search scope across famous lines, poems, or classic passages.
+    llm_description: Search scope (all, famous_lines, poems, classic_passages).
+    form: llm
+    options:
+      - value: all
+        label:
+          en_US: All
+      - value: famous_lines
+        label:
+          en_US: Famous Lines
+      - value: poems
+        label:
+          en_US: Poems
+      - value: classic_passages
+        label:
+          en_US: Classic Passages
+  - name: limit
+    type: number
+    required: false
+    default: 8
+    label:
+      en_US: Limit
+    human_description:
+      en_US: Maximum number of results to return.
+    llm_description: Maximum number of results to return (default 8).
+    form: llm
+extra:
+  python:
+    source: tools/search_poetry_by_meaning.py

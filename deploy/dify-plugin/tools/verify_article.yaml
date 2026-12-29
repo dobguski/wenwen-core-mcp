@@ -1,0 +1,23 @@
+identity:
+  name: verify_article
+  author: dobguski
+  label:
+    en_US: Verify Article Quotes
+description:
+  human:
+    en_US: Extract and verify multiple Chinese classical poetry quotes and author attributions in long text.
+  llm:
+    en_US: Use this tool to extract quoted Chinese classical verses from an article or paragraph and verify their exact text, character diffs, and author attribution.
+parameters:
+  - name: text
+    type: string
+    required: true
+    label:
+      en_US: Article Text
+    human_description:
+      en_US: Chinese article or paragraph containing classical quotes to verify.
+    llm_description: Full article or paragraph text containing Chinese classical quotes.
+    form: llm
+extra:
+  python:
+    source: tools/verify_article.py

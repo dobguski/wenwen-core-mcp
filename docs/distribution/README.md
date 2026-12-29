@@ -28,8 +28,9 @@
 - **公开变现入口与门槛**：`我的 → 我的技能 → 开通商户`（`https://code-lite.trae.cn/merchant-management`）需提交**营业执照**等主体资质，**个人无执照开发者暂不走平台原生商户结算**，可仅将 TRAE 作为免费 Demo/引流窗口（引导至爱发电 `wenwenMCP`）。
 
 ### 3. Dify 插件市场 / HTTP 工具（触达 B 端工作室）
-- **登录账号**：使用 `dobguski@gmail.com` 登录 Dify 账号。
-- **上架方式**：前期可先用「自定义工具 → 导入 OpenAPI」导入 `deploy/coze_openapi.yaml` 验证工作流；再按 Dify CLI 脚手架打包为轻量 Tool Plugin（透传请求至 `https://wenwen.aeyoome.com/api/...`）提交至 Dify Marketplace。
+- **全英文插件源码已就绪**：[../../deploy/dify-plugin/](../../deploy/dify-plugin/)（含 `manifest.yaml`、纯英文 `README.md` / `PRIVACY.md`、自定义 `_assets/icon.svg`、`provider/wenwen.py` 凭证校验，以及 `verify_article` / `verify_quote` / `verify_classic_quote` / `search_poetry_by_meaning` 4 个工具，已通过零中文字符与 `py_compile` 检查）。
+- **打包与上架**：使用官方 Dify CLI 在 `deploy/dify-plugin` 目录执行 `dify plugin package` 生成 `.difypkg` 后，即可向 `langgenius/dify-plugins` 提交全英文 PR。
+- **零门槛替代**：Dify 用户亦可直接在「自定义工具 → 导入 OpenAPI」导入 [../../deploy/coze_openapi.yaml](../../deploy/coze_openapi.yaml)。
 
 ### 4. 海外 MCP 目录（Smithery / Glama）
 - **Smithery**：2026-12-29 实测其已于 **2026-10-31** 关闭托管代理、账号体系与自主提交入口，转为只读公开目录。

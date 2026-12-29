@@ -24,7 +24,7 @@ if ROOT_DIR not in sys.path:
     sys.path.insert(0, ROOT_DIR)
 
 from src.core.db import DB_SNAPSHOT_VERSION, POEMS_DB_PATH, WORKS_DB_PATH
-from src.core.engine import get_default_engine
+from src.core.engine import get_default_engine, extract_quotes_from_text
 from src.core.quotes import TRIGRAM_DB_PATH, verify_quote
 from src.mcp_server.server import mcp as mcp_server
 from src.verify_api import quota as quota_mod
@@ -498,25 +498,17 @@ async def request_validation_handler(_request: Request, exc: RequestValidationEr
     return JSONResponse(status_code=422, content={"error": "Validation Error", "detail": errors})
 
 
-# 支持中英文双引号、单引号、直角引号的成对匹配
-_QUOTE_PATTERN = re.compile(
-    r"(?:(?P<author>[\u4e00-\u9fa5]{2,4}?)(?:曾说|说过|说|写过|写道|云|诗云|词云|曾写|的《[^》]+》中写道|的))?"
-    r"(?:"
-    r"“(?P<q1>[^”]{4,80})”|"
-    r"‘(?P<q2>[^’]{4,80})’|"
-    r"「(?P<q3>[^」]{4,80})」|"
-    r"『(?P<q4>[^』]{4,80})』|"
-    r"\"(?P<q5>[^\"]{4,80})\"|"
-    r"'(?P<q6>[^']{4,80})'"
-    r")"
-)
-
-_STOP_AUTHORS = {"有人", "古人", "俗话", "成语", "诗句", "名言", "曾经", "写道", "其中", "所谓"}
 MAX_QUOTES_PER_REQUEST = 20
 
 
 class VerifyRequest(BaseModel):
     text: str = Field(min_length=1, max_length=5000)
+
+
+class AuditRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=8000)
+    check_figures: list[str] = Field(default_factory=list, max_length=10)
+    check_places: list[str] = Field(default_factory=list, max_length=10)
 
 
 class WebSessionRequest(BaseModel):
@@ -676,30 +668,7 @@ def _render_markdown_page(md_path: Path, page_title: str) -> str:
 def _run_article_verify(text: str) -> tuple[dict[str, int], list[dict[str, Any]], float]:
     """抽取文案中的引文并逐条执行确定性核查。"""
     t0 = time.perf_counter()
-    extracted: list[tuple[str, str | None]] = []
-    seen_quotes = set()
-
-    for m in _QUOTE_PATTERN.finditer(text):
-        if len(extracted) >= MAX_QUOTES_PER_REQUEST:
-            break
-        quote = next((m.group(k) for k in ("q1", "q2", "q3", "q4", "q5", "q6") if m.group(k)), "").strip()
-        if not quote or quote in seen_quotes:
-            continue
-        seen_quotes.add(quote)
-        author = m.group("author")
-        if author in _STOP_AUTHORS:
-            author = None
-        extracted.append((quote, author))
-
-    if not extracted and len(text) <= 80:
-        pm = re.match(
-            r"^(?P<author>[\u4e00-\u9fa5]{2,4}?)(?:的诗句|的词句|的名句|的诗|的词|写过|写道|曾说|说过|说|云|的)[，,：:\s]*",
-            text,
-        )
-        author = pm.group("author") if pm and pm.group("author") not in _STOP_AUTHORS else None
-        clean_q = text[pm.end():].strip() if pm else text
-        if clean_q:
-            extracted.append((clean_q, author))
+    extracted = extract_quotes_from_text(text, max_quotes=MAX_QUOTES_PER_REQUEST)
 
     results = []
     stats = {"total": 0, "exact": 0, "fuzzy_diff": 0, "author_mismatch": 0, "not_found": 0}
@@ -1053,6 +1022,61 @@ def verify_article_web(req: VerifyRequest, request: Request, response: Response)
     }
 
 
+@app.post("/api/audit")
+def audit_cultural_article(req: AuditRequest, request: Request, response: Response) -> dict[str, Any]:
+    """长文/脚本综合文史体检入口（需 ww_live_ 密钥，支持异常回补）。"""
+    if (request.headers.get("X-Unlock-Code") or "").strip():
+        raise HTTPException(
+            status_code=403,
+            detail="网页口令仅限网页端使用，REST/MCP 调用请使用 Authorization: Bearer ww_live_... 密钥。",
+        )
+
+    auth_header = (request.headers.get("Authorization") or "").strip()
+    raw_key = (
+        auth_header[7:].strip()
+        if auth_header.lower().startswith("bearer ")
+        else (request.headers.get("X-API-Key") or "").strip()
+    )
+    auth_only = check_api_key_quota(raw_key, 0)
+    if not auth_only["allowed"]:
+        raise HTTPException(status_code=auth_only["code"], detail=auth_only["reason"])
+
+    key_res = reserve_api_key_batch(raw_key, ["/api/audit"], rpc_method="rest_audit")
+    if not key_res["allowed"]:
+        raise HTTPException(status_code=key_res["code"], detail=key_res["reason"])
+
+    for hk, hv in _quota_headers(key_res):
+        response.headers[hk.decode("latin1")] = hv.decode("latin1")
+
+    try:
+        result = get_default_engine().audit_cultural_text(
+            text=req.text,
+            check_figures=req.check_figures,
+            check_places=req.check_places,
+        )
+    except Exception:
+        refund_api_key_batch(
+            key_res["key_hash"],
+            1,
+            day=key_res.get("day"),
+            rpc_method="rest_audit",
+            tool_name="/api/audit",
+            reason="error",
+        )
+        raise
+
+    if result.get("status") == "error":
+        refund_api_key_batch(
+            key_res["key_hash"],
+            1,
+            day=key_res.get("day"),
+            rpc_method="rest_audit",
+            tool_name="/api/audit",
+            reason="error",
+        )
+    return result
+
+
 @app.post("/api/web/tool/{tool_name}")
 async def call_web_tool(tool_name: str, request: Request, response: Response) -> dict[str, Any]:
     """网页端专属确定性文史工具入口（意象寻诗 / 作者检索 / 典籍查证 / 流派与地名常识）。"""
@@ -1149,6 +1173,61 @@ def verify_article(req: VerifyRequest, request: Request = None, response: Respon
         "quota": quota_info,
         "total_latency_ms": total_latency_ms,
     }
+
+
+@app.post("/api/audit")
+def audit_cultural_article(req: AuditRequest, request: Request, response: Response) -> dict[str, Any]:
+    """长文/脚本综合文史体检入口（需 ww_live_ 密钥，支持异常回补）。"""
+    if (request.headers.get("X-Unlock-Code") or "").strip():
+        raise HTTPException(
+            status_code=403,
+            detail="网页口令仅限网页端使用，REST/MCP 调用请使用 Authorization: Bearer ww_live_... 密钥。",
+        )
+
+    auth_header = (request.headers.get("Authorization") or "").strip()
+    raw_key = (
+        auth_header[7:].strip()
+        if auth_header.lower().startswith("bearer ")
+        else (request.headers.get("X-API-Key") or "").strip()
+    )
+    auth_only = check_api_key_quota(raw_key, 0)
+    if not auth_only["allowed"]:
+        raise HTTPException(status_code=auth_only["code"], detail=auth_only["reason"])
+
+    key_res = reserve_api_key_batch(raw_key, ["/api/audit"], rpc_method="rest_audit")
+    if not key_res["allowed"]:
+        raise HTTPException(status_code=key_res["code"], detail=key_res["reason"])
+
+    for hk, hv in _quota_headers(key_res):
+        response.headers[hk.decode("latin1")] = hv.decode("latin1")
+
+    try:
+        result = get_default_engine().audit_cultural_text(
+            text=req.text,
+            check_figures=req.check_figures,
+            check_places=req.check_places,
+        )
+    except Exception:
+        refund_api_key_batch(
+            key_res["key_hash"],
+            1,
+            day=key_res.get("day"),
+            rpc_method="rest_audit",
+            tool_name="/api/audit",
+            reason="error",
+        )
+        raise
+
+    if result.get("status") == "error":
+        refund_api_key_batch(
+            key_res["key_hash"],
+            1,
+            day=key_res.get("day"),
+            rpc_method="rest_audit",
+            tool_name="/api/audit",
+            reason="error",
+        )
+    return result
 
 
 @app.post("/api/tools/{tool_name}")

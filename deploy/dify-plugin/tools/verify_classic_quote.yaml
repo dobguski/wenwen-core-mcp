@@ -1,0 +1,42 @@
+identity:
+  name: verify_classic_quote
+  author: dobguski
+  label:
+    en_US: Verify Classic Quote
+description:
+  human:
+    en_US: Verify a quote against 125 public-domain Chinese classical texts.
+  llm:
+    en_US: Use this tool to verify prose or philosophical quotes from Chinese classics (history, philosophy, Confucian/Daoist canons) and locate chapter sources.
+parameters:
+  - name: quote
+    type: string
+    required: true
+    label:
+      en_US: Classic Quote
+    human_description:
+      en_US: Classical Chinese prose or canon quote to verify.
+    llm_description: The classical text quote to verify.
+    form: llm
+  - name: book_title
+    type: string
+    required: false
+    label:
+      en_US: Book Title
+    human_description:
+      en_US: Optional book title to filter by.
+    llm_description: Optional classical book title to narrow the search.
+    form: llm
+  - name: top_k
+    type: number
+    required: false
+    default: 3
+    label:
+      en_US: Top K
+    human_description:
+      en_US: Maximum number of matches to return.
+    llm_description: Number of top candidate matches to return (default 3).
+    form: llm
+extra:
+  python:
+    source: tools/verify_classic_quote.py

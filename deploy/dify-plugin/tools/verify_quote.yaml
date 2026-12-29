@@ -1,0 +1,51 @@
+identity:
+  name: verify_quote
+  author: dobguski
+  label:
+    en_US: Verify Poetry Quote
+description:
+  human:
+    en_US: Verify a single Chinese classical poetry quote, character-level diffs, and author attribution.
+  llm:
+    en_US: Use this tool to verify a single classical Chinese poem line or quote against canonical public-domain texts and detect misattributions or typos.
+parameters:
+  - name: quote
+    type: string
+    required: true
+    label:
+      en_US: Quote
+    human_description:
+      en_US: Classical Chinese poetry quote to verify.
+    llm_description: The classical Chinese quote text to verify.
+    form: llm
+  - name: claimed_author
+    type: string
+    required: false
+    label:
+      en_US: Claimed Author
+    human_description:
+      en_US: Optional author name to check against canonical attribution.
+    llm_description: Optional author name claimed for the quote.
+    form: llm
+  - name: claimed_title
+    type: string
+    required: false
+    label:
+      en_US: Claimed Title
+    human_description:
+      en_US: Optional work title to check.
+    llm_description: Optional work title claimed for the quote.
+    form: llm
+  - name: top_k
+    type: number
+    required: false
+    default: 3
+    label:
+      en_US: Top K
+    human_description:
+      en_US: Maximum number of candidate matches to return.
+    llm_description: Number of top candidate matches to return (default 3).
+    form: llm
+extra:
+  python:
+    source: tools/verify_quote.py

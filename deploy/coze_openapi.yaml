@@ -42,6 +42,36 @@ paths:
             application/json:
               schema:
                 type: object
+  /api/audit:
+    post:
+      operationId: auditCulturalText
+      summary: 长文/脚本综合文史体检报告
+      description: 一次传入整篇文案或脚本，自动抽取引文并同时核查诗文、125部典籍、人物同名歧义与历史地名，输出结构化问题清单与 Markdown 体检报告。需 Bearer ww_live_... 密钥。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - text
+              properties:
+                text:
+                  type: string
+                  description: 待体检的中文长文或脚本（最多 8000 字）
+                check_figures:
+                  type: array
+                  items:
+                    type: string
+                  description: 额外需要消歧核验的历史人物名单（可选）
+                check_places:
+                  type: array
+                  items:
+                    type: string
+                  description: 额外需要古今对照的历史地名（可选）
+      responses:
+        "200":
+          description: 结构化文史体检报告
   /api/tools/verify_quote:
     post:
       operationId: verifyQuote

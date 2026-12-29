@@ -581,6 +581,56 @@ class Stage2RealMartsIntegrationTests(unittest.TestCase):
                 quota_mod.QUOTA_DB = old_quota
                 app_mod.get_default_engine = old_eng
 
+    def test_audit_cultural_text_engine_and_rest(self):
+        audit_res = self.eng.audit_cultural_text(
+            text="苏轼曾写过“人生若只如初见”，又如“学而时习之，不亦说乎”。",
+            check_figures=["纳兰性德"],
+            check_places=["长安"],
+        )
+        self.assertEqual(audit_res["status"], "ok")
+        data = audit_res["data"]
+        self.assertGreaterEqual(data["summary"]["total_quotes"], 2)
+        self.assertGreaterEqual(data["summary"]["author_mismatch"], 1)
+        self.assertTrue(any(i["category"] == "author_mismatch" for i in data["issues"]))
+        self.assertGreaterEqual(len(data["figures"]), 1)
+        self.assertIn("文史体检报告", data["report_markdown"])
+
+        from datetime import datetime, timezone
+        from fastapi.testclient import TestClient
+        import src.verify_api.app as app_mod
+        import src.verify_api.quota as quota_mod
+
+        old_quota = quota_mod.QUOTA_DB
+        old_eng = app_mod.get_default_engine
+        with tempfile.TemporaryDirectory() as tmpdir:
+            quota_mod.QUOTA_DB = Path(tmpdir) / "quota.db"
+            quota_mod.init_db()
+            raw_key, k_hash, prefix = quota_mod.generate_api_key()
+            with quota_mod._conn() as conn:
+                conn.execute(
+                    "INSERT INTO api_keys(key_hash, key_prefix, owner, daily_limit, total_quota, total_used, is_active, created_at) "
+                    "VALUES(?,?,?,?,?,0,1,?)",
+                    (k_hash, prefix, "audit_test", 10, 10, datetime.now(timezone.utc).isoformat()),
+                )
+            app_mod.get_default_engine = lambda: self.eng
+            try:
+                client = TestClient(app_mod.app)
+                r_unauth = client.post("/api/audit", json={"text": "人生若只如初见"})
+                self.assertEqual(r_unauth.status_code, 401)
+                r_ok = client.post(
+                    "/api/audit",
+                    json={"text": "苏轼曾写过“人生若只如初见”", "check_places": ["长安"]},
+                    headers={"Authorization": f"Bearer {raw_key}"},
+                )
+                self.assertEqual(r_ok.status_code, 200)
+                body = r_ok.json()
+                self.assertEqual(body["status"], "ok")
+                self.assertEqual(body["data"]["summary"]["author_mismatch"], 1)
+                self.assertEqual(r_ok.headers.get("x-wenwen-quota-total-remaining"), "9")
+            finally:
+                quota_mod.QUOTA_DB = old_quota
+                app_mod.get_default_engine = old_eng
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
