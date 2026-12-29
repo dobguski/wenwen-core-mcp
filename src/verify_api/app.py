@@ -63,6 +63,11 @@ except ValueError:
     MAX_BODY_BYTES = 262144
 
 try:
+    ZI_MAX_BODY_BYTES = int(os.getenv("WENWEN_ZI_MAX_BODY_BYTES", str(3 * 1024 * 1024)))
+except ValueError:
+    ZI_MAX_BODY_BYTES = 3 * 1024 * 1024
+
+try:
     WEB_RATE_LIMIT_PER_MIN = int(os.getenv("WENWEN_WEB_RATE_LIMIT_PER_MIN", "6"))
 except ValueError:
     WEB_RATE_LIMIT_PER_MIN = 6
@@ -414,6 +419,7 @@ class BodyLimitMiddleware:
             await self.app(scope, receive, send)
             return
 
+        limit = ZI_MAX_BODY_BYTES if scope.get("path", "") == "/api/zi/recognize" else MAX_BODY_BYTES
         body = b""
         while True:
             message = await receive()
@@ -422,12 +428,12 @@ class BodyLimitMiddleware:
             if message["type"] != "http.request":
                 continue
             body += message.get("body", b"")
-            if len(body) > MAX_BODY_BYTES:
+            if len(body) > limit:
                 resp = JSONResponse(
                     status_code=413,
                     content={
                         "error": "Payload Too Large",
-                        "message": f"请求体超过 {MAX_BODY_BYTES} 字节上限",
+                        "message": f"请求体超过 {limit} 字节上限",
                     },
                 )
                 await resp(scope, receive, send)
@@ -1311,9 +1317,10 @@ async def call_rest_tool(tool_name: str, request: Request, response: Response) -
 
 @app.post("/api/zi/recognize")
 def zi_recognize_proxy(req: ZiRecognizeRequest, request: Request, response: Response) -> dict[str, Any]:
-    """W2.2 拍碑识篆商业网关：鉴权计次后转发至本地商业化 char-sidecar (:8012)，异常自动回补。"""
+    """W2.2 拍碑识篆商业网关：鉴权计次后转发至本地商业化 char-sidecar (:8012)，异常幂等回补。"""
     import base64
     import urllib.error
+    import urllib.parse
     import urllib.request
     import uuid
 
@@ -1328,8 +1335,22 @@ def zi_recognize_proxy(req: ZiRecognizeRequest, request: Request, response: Resp
         raise HTTPException(status_code=422, detail="mode 仅支持 single 或 detect")
 
     raw_b64 = req.image_base64.strip()
+    mime_type = "image/png"
+    ext = "png"
     if raw_b64.startswith("data:") and "," in raw_b64:
-        raw_b64 = raw_b64.split(",", 1)[1]
+        header_part, raw_b64 = raw_b64.split(",", 1)
+        mime_cand = header_part[5:].split(";", 1)[0].strip().lower()
+        mime_ext = {
+            "image/png": "png",
+            "image/jpeg": "jpg",
+            "image/jpg": "jpg",
+            "image/webp": "webp",
+            "image/bmp": "bmp",
+        }
+        if mime_cand in mime_ext:
+            mime_type = "image/jpeg" if mime_cand == "image/jpg" else mime_cand
+            ext = mime_ext[mime_cand]
+
     try:
         img_bytes = base64.b64decode(raw_b64, validate=True)
     except Exception:
@@ -1354,80 +1375,99 @@ def zi_recognize_proxy(req: ZiRecognizeRequest, request: Request, response: Resp
     for hk, hv in _quota_headers(key_res):
         response.headers[hk.decode("latin1")] = hv.decode("latin1")
 
-    sidecar_base = os.getenv("CHAR_SIDECAR_URL", "http://127.0.0.1:8012").rstrip("/")
-    target_path = "/api/char/detect" if mode == "detect" else "/api/char/recognize"
-    boundary = f"----WenwenBoundary{uuid.uuid4().hex}"
-    parts: list[bytes] = []
-    fields = {"top_k": str(req.top_k)}
-    if req.era_hint:
-        fields["era_hint"] = req.era_hint.strip()
-    for fk, fv in fields.items():
-        parts.append(
-            f"--{boundary}\r\nContent-Disposition: form-data; name=\"{fk}\"\r\n\r\n{fv}\r\n".encode("utf-8")
-        )
-    parts.append(
-        f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"upload.png\"\r\nContent-Type: image/png\r\n\r\n".encode("utf-8")
-        + img_bytes
-        + f"\r\n--{boundary}--\r\n".encode("utf-8")
-    )
-    body_bytes = b"".join(parts)
-    up_req = urllib.request.Request(
-        f"{sidecar_base}{target_path}",
-        data=body_bytes,
-        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
-        method="POST",
-    )
+    refunded = False
 
-    up_status = 200
-    up_raw = b""
+    def _refund_once(reason: str) -> None:
+        nonlocal refunded
+        if not refunded:
+            refunded = True
+            refund_api_key_batch(
+                key_res["key_hash"],
+                1,
+                day=key_res.get("day"),
+                rpc_method="rest_zi",
+                tool_name="/api/zi/recognize",
+                reason=reason,
+            )
+
     try:
-        with urllib.request.urlopen(up_req, timeout=12.0) as resp:
-            up_status = getattr(resp, "status", 200)
-            up_raw = resp.read()
-    except urllib.error.HTTPError as exc:
-        up_status = exc.code
-        up_raw = exc.read()
+        sidecar_base = os.getenv("CHAR_SIDECAR_URL", "http://127.0.0.1:8012").rstrip("/")
+        target_path = "/api/char/detect" if mode == "detect" else "/api/char/recognize"
+        boundary = f"----WenwenBoundary{uuid.uuid4().hex}"
+        parts: list[bytes] = []
+        fields = {"top_k": str(req.top_k)}
+        if req.era_hint:
+            fields["era_hint"] = req.era_hint.strip()
+        for fk, fv in fields.items():
+            parts.append(
+                f"--{boundary}\r\nContent-Disposition: form-data; name=\"{fk}\"\r\n\r\n{fv}\r\n".encode("utf-8")
+            )
+        parts.append(
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"upload.{ext}\"\r\nContent-Type: {mime_type}\r\n\r\n".encode("utf-8")
+            + img_bytes
+            + f"\r\n--{boundary}--\r\n".encode("utf-8")
+        )
+        body_bytes = b"".join(parts)
+        client_ip = get_client_ip(request)
+        up_req = urllib.request.Request(
+            f"{sidecar_base}{target_path}",
+            data=body_bytes,
+            headers={
+                "Content-Type": f"multipart/form-data; boundary={boundary}",
+                "X-Real-IP": client_ip,
+            },
+            method="POST",
+        )
+
+        up_status = 200
+        up_raw = b""
+        up_headers: dict[str, str] = {}
+        try:
+            with urllib.request.urlopen(up_req, timeout=12.0) as resp:
+                up_status = getattr(resp, "status", 200)
+                up_raw = resp.read()
+                if getattr(resp, "headers", None):
+                    up_headers = {k.lower(): v for k, v in resp.headers.items()}
+        except urllib.error.HTTPError as exc:
+            up_status = exc.code
+            if getattr(exc, "headers", None):
+                up_headers = {k.lower(): v for k, v in exc.headers.items()}
+            try:
+                up_raw = exc.read()
+            except Exception:
+                up_raw = b""
+        except Exception as exc:
+            _refund_once("upstream_unreachable")
+            raise HTTPException(status_code=503, detail=f"古字服务暂不可用: {exc}")
+
+        if up_status >= 400:
+            _refund_once("upstream_error" if up_status >= 500 else "client_error")
+            err_headers = {}
+            if up_headers.get("retry-after"):
+                err_headers["Retry-After"] = up_headers["retry-after"]
+            detail: Any = f"古字服务异常 (HTTP {up_status})"
+            if up_raw:
+                try:
+                    detail = json.loads(up_raw.decode("utf-8"))
+                except Exception:
+                    detail = up_raw.decode("utf-8", "ignore")[:300] or detail
+            raise HTTPException(status_code=up_status, detail=detail, headers=err_headers or None)
+
+        payload = json.loads(up_raw.decode("utf-8"))
+        if not isinstance(payload, dict):
+            raise ValueError("上游响应非 JSON 对象")
+        if mode == "single" and isinstance(payload.get("candidates"), list):
+            for cand in payload["candidates"]:
+                if isinstance(cand, dict) and cand.get("char"):
+                    ch = str(cand["char"])
+                    cand["zi_url"] = f"https://aeyoome.com/zi?c={urllib.parse.quote(ch, safe='')}"
+        payload["license_profile"] = "commercial"
+        return payload
+    except HTTPException:
+        raise
     except Exception as exc:
-        refund_api_key_batch(
-            key_res["key_hash"],
-            1,
-            day=key_res.get("day"),
-            rpc_method="rest_zi",
-            tool_name="/api/zi/recognize",
-            reason="upstream_unreachable",
-        )
-        raise HTTPException(status_code=503, detail=f"古字服务暂不可用: {exc}")
-
-    if up_status >= 500:
-        refund_api_key_batch(
-            key_res["key_hash"],
-            1,
-            day=key_res.get("day"),
-            rpc_method="rest_zi",
-            tool_name="/api/zi/recognize",
-            reason="upstream_error",
-        )
-        raise HTTPException(status_code=503, detail=f"古字服务异常 (HTTP {up_status})")
-
-    payload = json.loads(up_raw.decode("utf-8"))
-    if up_status >= 400:
-        refund_api_key_batch(
-            key_res["key_hash"],
-            1,
-            day=key_res.get("day"),
-            rpc_method="rest_zi",
-            tool_name="/api/zi/recognize",
-            reason="client_error",
-        )
-        raise HTTPException(status_code=up_status, detail=payload.get("message") or payload)
-
-    if mode == "single" and isinstance(payload.get("candidates"), list):
-        for cand in payload["candidates"]:
-            ch = cand.get("char")
-            if ch:
-                cand["zi_url"] = f"https://aeyoome.com/zi?c={ch}"
-    payload["license_profile"] = "commercial"
-    return payload
+        _refund_once("unexpected_error")
+        raise HTTPException(status_code=502, detail=f"古字服务响应异常: {exc}")
 
 
 @app.get("/api/quota")

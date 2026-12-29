@@ -460,6 +460,137 @@ class Stage2EngineTests(unittest.TestCase):
         self.assertEqual(draft["audit_summary"]["refunded_count"], 1)
         self.assertEqual(len(draft["draft_regression_cases"]), 3)
 
+    def test_zi_recognize_proxy_billing_and_enrichment(self):
+        import base64
+        import io
+        import urllib.error
+        import urllib.parse
+        import urllib.request
+        from datetime import datetime, timezone
+        from fastapi.testclient import TestClient
+        import src.verify_api.app as app_mod
+        import src.verify_api.quota as quota_mod
+
+        # >262KB base64 payload to verify BodyLimitMiddleware allows /api/zi/recognize up to 3MB
+        large_img = b"\xff\xd8\xff\xe0" + (b"J" * 220_000)
+        large_b64 = "data:image/jpeg;base64," + base64.b64encode(large_img).decode("ascii")
+        small_b64 = base64.b64encode(b"\x89PNG\r\n\x1a\nfakepng").decode("ascii")
+
+        old_quota = quota_mod.QUOTA_DB
+        with tempfile.TemporaryDirectory() as tmpdir:
+            quota_mod.QUOTA_DB = Path(tmpdir) / "quota.db"
+            quota_mod.init_db()
+            raw_key, k_hash, prefix = quota_mod.generate_api_key()
+            with quota_mod._conn() as conn:
+                conn.execute(
+                    "INSERT INTO api_keys(key_hash, key_prefix, owner, daily_limit, total_quota, total_used, is_active, created_at) "
+                    "VALUES(?,?,?,?,?,0,1,?)",
+                    (k_hash, prefix, "zi_test", 10, 10, datetime.now(timezone.utc).isoformat()),
+                )
+
+            seen_requests = []
+
+            class _FakeResp:
+                def __init__(self, body_dict):
+                    self.status = 200
+                    self.headers = {}
+                    self._raw = json.dumps(body_dict, ensure_ascii=False).encode("utf-8")
+                def __enter__(self): return self
+                def __exit__(self, *a): return False
+                def read(self): return self._raw
+
+            def _fake_urlopen(req, timeout=12.0):
+                seen_requests.append({
+                    "url": req.full_url,
+                    "headers": dict(req.header_items()),
+                    "data": req.data,
+                })
+                if req.full_url.endswith("/api/char/detect"):
+                    return _FakeResp({"status": "ok", "boxes": [{"x": 1, "y": 2, "w": 10, "h": 10}], "count": 1})
+                return _FakeResp({
+                    "status": "ok",
+                    "candidates": [{"char": "明", "era": "SS", "score": 0.91}],
+                    "notice": "以下为字形库中最相似的候选，仅供文化科普参考，非学术考释结论。",
+                })
+
+            try:
+                client = TestClient(app_mod.app)
+                # 1) 401 unauth & 403 X-Unlock-Code
+                self.assertEqual(client.post("/api/zi/recognize", json={"image_base64": small_b64}).status_code, 401)
+                self.assertEqual(
+                    client.post(
+                        "/api/zi/recognize",
+                        json={"image_base64": small_b64},
+                        headers={"X-Unlock-Code": "ww_web_FAKE1234"},
+                    ).status_code,
+                    403,
+                )
+
+                # 2) 200 single with >262KB JPEG data URL, X-Real-IP forwarded, URL-encoded zi_url
+                with mock.patch.object(urllib.request, "urlopen", side_effect=_fake_urlopen):
+                    r200 = client.post(
+                        "/api/zi/recognize",
+                        json={"image_base64": large_b64, "mode": "single", "top_k": 3},
+                        headers={"Authorization": f"Bearer {raw_key}"},
+                    )
+                self.assertEqual(r200.status_code, 200)
+                body = r200.json()
+                self.assertEqual(body["license_profile"], "commercial")
+                self.assertEqual(body["candidates"][0]["zi_url"], f"https://aeyoome.com/zi?c={urllib.parse.quote('明')}")
+                self.assertIn(b"Content-Type: image/jpeg", seen_requests[0]["data"])
+                self.assertIn("X-real-ip", seen_requests[0]["headers"])
+
+                # 3) 200 detect mode
+                with mock.patch.object(urllib.request, "urlopen", side_effect=_fake_urlopen):
+                    r_det = client.post(
+                        "/api/zi/recognize",
+                        json={"image_base64": small_b64, "mode": "detect"},
+                        headers={"Authorization": f"Bearer {raw_key}"},
+                    )
+                self.assertEqual(r_det.status_code, 200)
+                self.assertTrue(seen_requests[-1]["url"].endswith("/api/char/detect"))
+
+                # 4) 429 Retry-After preserved + refunded; 504 preserved + broken read() still refunded
+                def _raise_429(req, timeout=12.0):
+                    raise urllib.error.HTTPError(
+                        req.full_url,
+                        429,
+                        "Too Many Requests",
+                        {"Retry-After": "7"},
+                        io.BytesIO(b'{"error":"rate_limited","message":"too fast"}'),
+                    )
+
+                with mock.patch.object(urllib.request, "urlopen", side_effect=_raise_429):
+                    r429 = client.post(
+                        "/api/zi/recognize",
+                        json={"image_base64": small_b64},
+                        headers={"Authorization": f"Bearer {raw_key}"},
+                    )
+                self.assertEqual(r429.status_code, 429)
+                self.assertEqual(r429.headers.get("retry-after"), "7")
+
+                class _BrokenStream:
+                    def read(self): raise TimeoutError("read timed out")
+                    def close(self): pass
+
+                def _raise_504_broken(req, timeout=12.0):
+                    raise urllib.error.HTTPError(req.full_url, 504, "Gateway Timeout", {}, _BrokenStream())
+
+                with mock.patch.object(urllib.request, "urlopen", side_effect=_raise_504_broken):
+                    r504 = client.post(
+                        "/api/zi/recognize",
+                        json={"image_base64": small_b64},
+                        headers={"Authorization": f"Bearer {raw_key}"},
+                    )
+                self.assertEqual(r504.status_code, 504)
+
+                # Verify DB total_used == 2 (only the two 200 calls charged, 429 & 504 refunded)
+                with quota_mod._conn() as conn:
+                    used = conn.execute("SELECT total_used FROM api_keys WHERE key_hash=?", (k_hash,)).fetchone()[0]
+                self.assertEqual(used, 2)
+            finally:
+                quota_mod.QUOTA_DB = old_quota
+
 
 _REAL_HUB = Path(r"E:\AI探索学习\_data_hub")
 _REAL_PATHS = {
@@ -630,56 +761,6 @@ class Stage2RealMartsIntegrationTests(unittest.TestCase):
             finally:
                 quota_mod.QUOTA_DB = old_quota
                 app_mod.get_default_engine = old_eng
-
-    def test_zi_recognize_proxy_billing_and_enrichment(self):
-        import base64
-        from datetime import datetime, timezone
-        import urllib.request
-        from fastapi.testclient import TestClient
-        import src.verify_api.app as app_mod
-        import src.verify_api.quota as quota_mod
-
-        fake_b64 = base64.b64encode(b"\x89PNG\r\n\x1a\nfakepng").decode("ascii")
-        old_quota = quota_mod.QUOTA_DB
-        with tempfile.TemporaryDirectory() as tmpdir:
-            quota_mod.QUOTA_DB = Path(tmpdir) / "quota.db"
-            quota_mod.init_db()
-            raw_key, k_hash, prefix = quota_mod.generate_api_key()
-            with quota_mod._conn() as conn:
-                conn.execute(
-                    "INSERT INTO api_keys(key_hash, key_prefix, owner, daily_limit, total_quota, total_used, is_active, created_at) "
-                    "VALUES(?,?,?,?,?,0,1,?)",
-                    (k_hash, prefix, "zi_test", 10, 10, datetime.now(timezone.utc).isoformat()),
-                )
-
-            class _FakeResp:
-                status = 200
-                def __enter__(self): return self
-                def __exit__(self, *a): return False
-                def read(self):
-                    return json.dumps({
-                        "status": "ok",
-                        "candidates": [{"char": "明", "era": "SS", "score": 0.91}],
-                        "notice": "以下为字形库中最相似的候选，仅供文化科普参考，非学术考释结论。",
-                    }, ensure_ascii=False).encode("utf-8")
-
-            try:
-                client = TestClient(app_mod.app)
-                r401 = client.post("/api/zi/recognize", json={"image_base64": fake_b64})
-                self.assertEqual(r401.status_code, 401)
-                with mock.patch.object(urllib.request, "urlopen", return_value=_FakeResp()):
-                    r200 = client.post(
-                        "/api/zi/recognize",
-                        json={"image_base64": fake_b64, "mode": "single", "top_k": 3},
-                        headers={"Authorization": f"Bearer {raw_key}"},
-                    )
-                self.assertEqual(r200.status_code, 200)
-                body = r200.json()
-                self.assertEqual(body["license_profile"], "commercial")
-                self.assertEqual(body["candidates"][0]["zi_url"], "https://aeyoome.com/zi?c=明")
-                self.assertEqual(r200.headers.get("x-wenwen-quota-total-remaining"), "9")
-            finally:
-                quota_mod.QUOTA_DB = old_quota
 
 
 if __name__ == "__main__":
