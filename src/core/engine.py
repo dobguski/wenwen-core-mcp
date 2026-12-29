@@ -47,6 +47,7 @@ CORE_TOOLS = (
     "search_works",
     "get_person_profile",
     "check_entity_ambiguity",
+    "audit_cultural_text",
 )
 
 

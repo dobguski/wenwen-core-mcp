@@ -68,6 +68,26 @@ def create_mcp_server(engine: Optional[WenwenEngine] = None) -> FastMCP:
         """对同名或字号历史人物进行消歧，返回候选实体列表与母站人物深链。"""
         return json.dumps(eng.check_entity_ambiguity(name, limit), ensure_ascii=False, indent=2)
 
+    if "audit_cultural_text" in enabled:
+        @server.tool()
+        def audit_cultural_text(
+            text: str,
+            check_figures: Optional[list[str]] = None,
+            check_places: Optional[list[str]] = None,
+            max_quotes: int = 20,
+        ) -> str:
+            """长文/脚本综合文史体检：抽取引号引文并同步核查诗文、125部典籍、人物消歧与显式地名，返回结构化问题清单与 Markdown 体检报告。"""
+            return json.dumps(
+                eng.audit_cultural_text(
+                    text=text,
+                    check_figures=check_figures,
+                    check_places=check_places,
+                    max_quotes=max_quotes,
+                ),
+                ensure_ascii=False,
+                indent=2,
+            )
+
     if "verify_classic_quote" in enabled:
         @server.tool()
         def verify_classic_quote(

@@ -41,6 +41,6 @@
 - **已配置上线（2026-12-29）**：`Wenwen Culture Verifier`（ID：`api_0a0b521d-551a-4530-93d7-712edecdc393`，Base URL：`https://wenwen.aeyoome.com`，公开页：`https://rapidapi.com/DobGuski/api/wenwen-culture-verifier`）。
 - **已落地配置**：
   - `POST /api/verify`（`verifyArticleQuotes`）已通过分组内 `+ Create Endpoint` 激活（规避了 OpenAPI 导入 504 与顶部 Create Endpoint 的 `groupId` UI 缺陷）；
-  - `Monetize → Public Plans`：`BASIC` 设为 `100 / day` 硬上限，`PRO` 设为 `$0.99 / 月`（5,000 次）；
+  - `Monetize → Public Plans`：`BASIC` 设为 `30 / day` 硬上限（未绑定 PayPal 提现前，已关闭 `PRO / ULTRA / MEGA` 付费档，仅作海外体验引流至爱发电）；
   - `Gateway → Secret Headers`：已注入 `X-API-Key` 透传密钥；
   - 后续可按需在 `api` 分组内继续补齐其余 `/api/tools/*` 端点。

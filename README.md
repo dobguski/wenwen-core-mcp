@@ -114,7 +114,29 @@ curl -X POST https://wenwen.aeyoome.com/api/verify \
 
 > 提示：`/api/verify` 支持一次提交长文，服务会自动识别引号内的诗句及其前文中的作者，逐条返回核查结果。
 
-### 5. 查询剩余额度
+### 5. 长文 / 脚本文史体检（`/api/audit`）
+
+一次提交最长 8,000 字长文，自动抽取引号引文并同步核查诗文与 125 部典籍、人物消歧及显式指定地名，返回结构化问题清单、`audit_scope` 核查范围说明与 Markdown 体检报告（需 `ww_live_...` 密钥）：
+
+```bash
+curl -X POST https://wenwen.aeyoome.com/api/audit \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer YOUR_API_KEY" \
+  -d '{"text":"苏轼曾写过“人生若只如初见”，又如“学而时习之，不亦说乎”。","check_figures":["纳兰性德"],"check_places":["长安"]}'
+```
+
+### 6. 拍碑识篆 · 古文字闭集候选（`/api/zi/recognize`）
+
+传入单字或整页碑帖/印章图片的 Base64（支持 `data:image/...;base64,...`，解码后上限 2MB），调用商用六书体（7,244 字）与 T4 自动框选引擎返回候选列表与字源演变深链（`mode` 可选 `single` / `detect`，仅供文化科普闭集候选参考，非学术考释结论）：
+
+```bash
+curl -X POST https://wenwen.aeyoome.com/api/zi/recognize \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer YOUR_API_KEY" \
+  -d '{"image_base64":"<BASE64_IMAGE>","mode":"single","top_k":5}'
+```
+
+### 7. 查询剩余额度
 
 ```bash
 curl https://wenwen.aeyoome.com/api/quota \

@@ -270,9 +270,9 @@ class Stage2EngineTests(unittest.TestCase):
         err_res = eng_core.verify_classic_quote("学而时习之")
         self.assertEqual(err_res["status"], "error")
 
-        # 配置 Stage 2 集市后：自动注册 8 工具
+        # 配置 Stage 2 集市后：自动注册 9 工具（5 核心 + 4 扩展）
         eng_full = self._full_engine()
-        self.assertEqual(len(eng_full.available_tools()), 8)
+        self.assertEqual(len(eng_full.available_tools()), 9)
         mcp_full = create_mcp_server(eng_full)
         self.assertEqual(
             set(mcp_full._tool_manager._tools.keys()),
@@ -610,9 +610,9 @@ class Stage2RealMartsIntegrationTests(unittest.TestCase):
         cls.eng = WenwenEngine(license_profile="commercial", **_REAL_PATHS)
 
     def test_real_marts_all_8_tools_registered(self):
-        self.assertEqual(len(self.eng.available_tools()), 8)
+        self.assertEqual(len(self.eng.available_tools()), 9)
         mcp = create_mcp_server(self.eng)
-        self.assertEqual(len(mcp._tool_manager._tools), 8)
+        self.assertEqual(len(mcp._tool_manager._tools), 9)
 
     def test_real_classics_exact_and_fuzzy_shiji(self):
         lunyu = self.eng.verify_classic_quote("学而时习之，不亦说乎")
