@@ -1035,61 +1035,6 @@ def verify_article_web(req: VerifyRequest, request: Request, response: Response)
     }
 
 
-@app.post("/api/audit")
-def audit_cultural_article(req: AuditRequest, request: Request, response: Response) -> dict[str, Any]:
-    """长文/脚本综合文史体检入口（需 ww_live_ 密钥，支持异常回补）。"""
-    if (request.headers.get("X-Unlock-Code") or "").strip():
-        raise HTTPException(
-            status_code=403,
-            detail="网页口令仅限网页端使用，REST/MCP 调用请使用 Authorization: Bearer ww_live_... 密钥。",
-        )
-
-    auth_header = (request.headers.get("Authorization") or "").strip()
-    raw_key = (
-        auth_header[7:].strip()
-        if auth_header.lower().startswith("bearer ")
-        else (request.headers.get("X-API-Key") or "").strip()
-    )
-    auth_only = check_api_key_quota(raw_key, 0)
-    if not auth_only["allowed"]:
-        raise HTTPException(status_code=auth_only["code"], detail=auth_only["reason"])
-
-    key_res = reserve_api_key_batch(raw_key, ["/api/audit"], rpc_method="rest_audit")
-    if not key_res["allowed"]:
-        raise HTTPException(status_code=key_res["code"], detail=key_res["reason"])
-
-    for hk, hv in _quota_headers(key_res):
-        response.headers[hk.decode("latin1")] = hv.decode("latin1")
-
-    try:
-        result = get_default_engine().audit_cultural_text(
-            text=req.text,
-            check_figures=req.check_figures,
-            check_places=req.check_places,
-        )
-    except Exception:
-        refund_api_key_batch(
-            key_res["key_hash"],
-            1,
-            day=key_res.get("day"),
-            rpc_method="rest_audit",
-            tool_name="/api/audit",
-            reason="error",
-        )
-        raise
-
-    if result.get("status") == "error":
-        refund_api_key_batch(
-            key_res["key_hash"],
-            1,
-            day=key_res.get("day"),
-            rpc_method="rest_audit",
-            tool_name="/api/audit",
-            reason="error",
-        )
-    return result
-
-
 @app.post("/api/web/tool/{tool_name}")
 async def call_web_tool(tool_name: str, request: Request, response: Response) -> dict[str, Any]:
     """网页端专属确定性文史工具入口（意象寻诗 / 作者检索 / 典籍查证 / 流派与地名常识）。"""

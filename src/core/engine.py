@@ -156,6 +156,10 @@ class WenwenEngine:
         if self.mart_mode:
             self.works_db = self.mart_db
             self.poems_db = self.mart_db
+        elif self.license_profile == "commercial" and works_db is None and not os.getenv("WORKS_DB_PATH", "").strip():
+            # 商业模式未配 WENWEN_MART_DB 且未显式指定 WORKS_DB_PATH 时，禁止静默回退到混合源 works.db
+            self.works_db = None
+            self.poems_db = None
         else:
             self.works_db = _opt_path(works_db, "WORKS_DB_PATH", WORKS_DB_PATH)
             self.poems_db = _opt_path(poems_db, "POEMS_DB_PATH", POEMS_DB_PATH)
@@ -1521,8 +1525,17 @@ class WenwenEngine:
             lines.append("\n#### 发现的问题与建议")
             for idx, iss in enumerate(issues, 1):
                 lines.append(f"{idx}. [{iss['severity']}] {iss['message']}")
+        elif stats["total_quotes"] == 0:
+            lines.append("\n- 未从正文中抽取到带引号的古诗文引文（未加引号的史实叙述未自动核验）。")
         else:
-            lines.append("\n- 未发现引文错漏或作者误署。")
+            lines.append("\n- 已核查引文未发现错漏或作者误署（未加引号的史实叙述不在核查范围内）。")
+
+        audit_scope = {
+            "checked_quotes": stats["total_quotes"],
+            "checked_figures": [f["name"] for f in figures],
+            "checked_places": [p["name"] for p in places],
+            "unchecked_note": "仅对带引号的引文、引号前声称作者及显式传入的 check_figures/check_places 做确定性核验；未加引号的史实叙述与未显式传入的人物/地名不在本次核查范围内。",
+        }
 
         return make_response(
             "ok",
@@ -1532,6 +1545,7 @@ class WenwenEngine:
                 "items": quote_items,
                 "figures": figures,
                 "places": places,
+                "audit_scope": audit_scope,
                 "report_markdown": "\n".join(lines),
             },
             all_locators,

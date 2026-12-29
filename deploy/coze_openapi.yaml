@@ -58,17 +58,20 @@ paths:
               properties:
                 text:
                   type: string
+                  maxLength: 8000
                   description: 待体检的中文长文或脚本（最多 8000 字）
                 check_figures:
                   type: array
+                  maxItems: 10
                   items:
                     type: string
-                  description: 额外需要消歧核验的历史人物名单（可选）
+                  description: 额外需要消歧核验的历史人物名单（可选，最多 10 个）
                 check_places:
                   type: array
+                  maxItems: 10
                   items:
                     type: string
-                  description: 额外需要古今对照的历史地名（可选）
+                  description: 额外需要古今对照的历史地名（可选，最多 10 个）
       responses:
         "200":
           description: 结构化文史体检报告
