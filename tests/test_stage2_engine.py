@@ -631,6 +631,56 @@ class Stage2RealMartsIntegrationTests(unittest.TestCase):
                 quota_mod.QUOTA_DB = old_quota
                 app_mod.get_default_engine = old_eng
 
+    def test_zi_recognize_proxy_billing_and_enrichment(self):
+        import base64
+        from datetime import datetime, timezone
+        import urllib.request
+        from fastapi.testclient import TestClient
+        import src.verify_api.app as app_mod
+        import src.verify_api.quota as quota_mod
+
+        fake_b64 = base64.b64encode(b"\x89PNG\r\n\x1a\nfakepng").decode("ascii")
+        old_quota = quota_mod.QUOTA_DB
+        with tempfile.TemporaryDirectory() as tmpdir:
+            quota_mod.QUOTA_DB = Path(tmpdir) / "quota.db"
+            quota_mod.init_db()
+            raw_key, k_hash, prefix = quota_mod.generate_api_key()
+            with quota_mod._conn() as conn:
+                conn.execute(
+                    "INSERT INTO api_keys(key_hash, key_prefix, owner, daily_limit, total_quota, total_used, is_active, created_at) "
+                    "VALUES(?,?,?,?,?,0,1,?)",
+                    (k_hash, prefix, "zi_test", 10, 10, datetime.now(timezone.utc).isoformat()),
+                )
+
+            class _FakeResp:
+                status = 200
+                def __enter__(self): return self
+                def __exit__(self, *a): return False
+                def read(self):
+                    return json.dumps({
+                        "status": "ok",
+                        "candidates": [{"char": "明", "era": "SS", "score": 0.91}],
+                        "notice": "以下为字形库中最相似的候选，仅供文化科普参考，非学术考释结论。",
+                    }, ensure_ascii=False).encode("utf-8")
+
+            try:
+                client = TestClient(app_mod.app)
+                r401 = client.post("/api/zi/recognize", json={"image_base64": fake_b64})
+                self.assertEqual(r401.status_code, 401)
+                with mock.patch.object(urllib.request, "urlopen", return_value=_FakeResp()):
+                    r200 = client.post(
+                        "/api/zi/recognize",
+                        json={"image_base64": fake_b64, "mode": "single", "top_k": 3},
+                        headers={"Authorization": f"Bearer {raw_key}"},
+                    )
+                self.assertEqual(r200.status_code, 200)
+                body = r200.json()
+                self.assertEqual(body["license_profile"], "commercial")
+                self.assertEqual(body["candidates"][0]["zi_url"], "https://aeyoome.com/zi?c=明")
+                self.assertEqual(r200.headers.get("x-wenwen-quota-total-remaining"), "9")
+            finally:
+                quota_mod.QUOTA_DB = old_quota
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

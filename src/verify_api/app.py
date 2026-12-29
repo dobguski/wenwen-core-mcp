@@ -511,6 +511,13 @@ class AuditRequest(BaseModel):
     check_places: list[str] = Field(default_factory=list, max_length=10)
 
 
+class ZiRecognizeRequest(BaseModel):
+    image_base64: str = Field(min_length=16, max_length=3_000_000)
+    mode: str = Field(default="single")
+    top_k: int = Field(default=5, ge=1, le=10)
+    era_hint: str | None = None
+
+
 class WebSessionRequest(BaseModel):
     code: str = Field(min_length=1, max_length=128)
 
@@ -1300,6 +1307,127 @@ async def call_rest_tool(tool_name: str, request: Request, response: Response) -
             reason="error",
         )
     return result
+
+
+@app.post("/api/zi/recognize")
+def zi_recognize_proxy(req: ZiRecognizeRequest, request: Request, response: Response) -> dict[str, Any]:
+    """W2.2 拍碑识篆商业网关：鉴权计次后转发至本地商业化 char-sidecar (:8012)，异常自动回补。"""
+    import base64
+    import urllib.error
+    import urllib.request
+    import uuid
+
+    if (request.headers.get("X-Unlock-Code") or "").strip():
+        raise HTTPException(
+            status_code=403,
+            detail="网页口令仅限网页端使用，REST/MCP 调用请使用 Authorization: Bearer ww_live_... 密钥。",
+        )
+
+    mode = (req.mode or "single").strip().lower()
+    if mode not in {"single", "detect"}:
+        raise HTTPException(status_code=422, detail="mode 仅支持 single 或 detect")
+
+    raw_b64 = req.image_base64.strip()
+    if raw_b64.startswith("data:") and "," in raw_b64:
+        raw_b64 = raw_b64.split(",", 1)[1]
+    try:
+        img_bytes = base64.b64decode(raw_b64, validate=True)
+    except Exception:
+        raise HTTPException(status_code=422, detail="image_base64 解码失败")
+    if len(img_bytes) > 2 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="单张图片解码后不能超过 2MB")
+
+    auth_header = (request.headers.get("Authorization") or "").strip()
+    raw_key = (
+        auth_header[7:].strip()
+        if auth_header.lower().startswith("bearer ")
+        else (request.headers.get("X-API-Key") or "").strip()
+    )
+    auth_only = check_api_key_quota(raw_key, 0)
+    if not auth_only["allowed"]:
+        raise HTTPException(status_code=auth_only["code"], detail=auth_only["reason"])
+
+    key_res = reserve_api_key_batch(raw_key, ["/api/zi/recognize"], rpc_method="rest_zi")
+    if not key_res["allowed"]:
+        raise HTTPException(status_code=key_res["code"], detail=key_res["reason"])
+
+    for hk, hv in _quota_headers(key_res):
+        response.headers[hk.decode("latin1")] = hv.decode("latin1")
+
+    sidecar_base = os.getenv("CHAR_SIDECAR_URL", "http://127.0.0.1:8012").rstrip("/")
+    target_path = "/api/char/detect" if mode == "detect" else "/api/char/recognize"
+    boundary = f"----WenwenBoundary{uuid.uuid4().hex}"
+    parts: list[bytes] = []
+    fields = {"top_k": str(req.top_k)}
+    if req.era_hint:
+        fields["era_hint"] = req.era_hint.strip()
+    for fk, fv in fields.items():
+        parts.append(
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"{fk}\"\r\n\r\n{fv}\r\n".encode("utf-8")
+        )
+    parts.append(
+        f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"upload.png\"\r\nContent-Type: image/png\r\n\r\n".encode("utf-8")
+        + img_bytes
+        + f"\r\n--{boundary}--\r\n".encode("utf-8")
+    )
+    body_bytes = b"".join(parts)
+    up_req = urllib.request.Request(
+        f"{sidecar_base}{target_path}",
+        data=body_bytes,
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        method="POST",
+    )
+
+    up_status = 200
+    up_raw = b""
+    try:
+        with urllib.request.urlopen(up_req, timeout=12.0) as resp:
+            up_status = getattr(resp, "status", 200)
+            up_raw = resp.read()
+    except urllib.error.HTTPError as exc:
+        up_status = exc.code
+        up_raw = exc.read()
+    except Exception as exc:
+        refund_api_key_batch(
+            key_res["key_hash"],
+            1,
+            day=key_res.get("day"),
+            rpc_method="rest_zi",
+            tool_name="/api/zi/recognize",
+            reason="upstream_unreachable",
+        )
+        raise HTTPException(status_code=503, detail=f"古字服务暂不可用: {exc}")
+
+    if up_status >= 500:
+        refund_api_key_batch(
+            key_res["key_hash"],
+            1,
+            day=key_res.get("day"),
+            rpc_method="rest_zi",
+            tool_name="/api/zi/recognize",
+            reason="upstream_error",
+        )
+        raise HTTPException(status_code=503, detail=f"古字服务异常 (HTTP {up_status})")
+
+    payload = json.loads(up_raw.decode("utf-8"))
+    if up_status >= 400:
+        refund_api_key_batch(
+            key_res["key_hash"],
+            1,
+            day=key_res.get("day"),
+            rpc_method="rest_zi",
+            tool_name="/api/zi/recognize",
+            reason="client_error",
+        )
+        raise HTTPException(status_code=up_status, detail=payload.get("message") or payload)
+
+    if mode == "single" and isinstance(payload.get("candidates"), list):
+        for cand in payload["candidates"]:
+            ch = cand.get("char")
+            if ch:
+                cand["zi_url"] = f"https://aeyoome.com/zi?c={ch}"
+    payload["license_profile"] = "commercial"
+    return payload
 
 
 @app.get("/api/quota")
