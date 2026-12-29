@@ -4,6 +4,7 @@ Deterministic Chinese classical poetry, literature, and classics verification pl
 
 ## Features
 
+- **Comprehensive Cultural Audit (`audit_cultural_text`)**: Audit long text (up to 8,000 chars) across poetry, 125 classics, figure ambiguity, and historical places with explicit coverage scope.
 - **Article Quote Audit (`verify_article`)**: Extract and verify multiple classical Chinese quotes and author attributions from long text in a single call.
 - **Single Quote Verification (`verify_quote`)**: Check exactness, character-level diffs, and author attribution against 602,882+ public-domain works.
 - **Classics Verification (`verify_classic_quote`)**: Verify citations across 125 public-domain Chinese classical texts.

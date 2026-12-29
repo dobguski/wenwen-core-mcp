@@ -18,6 +18,7 @@ credentials_for_provider:
       en_US: Obtain a ww_live_... key at https://afdian.com/a/wenwenMCP?tab=shop
     url: https://afdian.com/a/wenwenMCP?tab=shop
 tools:
+  - tools/audit_cultural_text.yaml
   - tools/verify_article.yaml
   - tools/verify_quote.yaml
   - tools/verify_classic_quote.yaml

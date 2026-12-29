@@ -1,0 +1,41 @@
+identity:
+  name: audit_cultural_text
+  author: dobguski
+  label:
+    en_US: Audit Cultural Text
+description:
+  human:
+    en_US: Run a comprehensive classical Chinese literature and citation audit on long text, checking poetry, 125 classics, figure ambiguity, and explicit historical places.
+  llm:
+    en_US: Use this tool to audit a long Chinese article or script for misattributed quotes, character-level textual diffs across poetry and 125 classics, ambiguous historical figures, and historical place names.
+parameters:
+  - name: text
+    type: string
+    required: true
+    label:
+      en_US: Article Text
+    human_description:
+      en_US: Chinese article or script to audit (up to 8,000 characters).
+    llm_description: Full Chinese article or script text to audit (max 8,000 chars).
+    form: llm
+  - name: check_figures
+    type: string
+    required: false
+    label:
+      en_US: Figures to Check
+    human_description:
+      en_US: Optional comma-separated list of historical figure names to disambiguate (max 10).
+    llm_description: Optional comma-separated historical figure names to verify.
+    form: llm
+  - name: check_places
+    type: string
+    required: false
+    label:
+      en_US: Historical Places to Check
+    human_description:
+      en_US: Optional comma-separated list of historical place names to resolve (max 10).
+    llm_description: Optional comma-separated historical place names to resolve.
+    form: llm
+extra:
+  python:
+    source: tools/audit_cultural_text.py
