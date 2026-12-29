@@ -205,6 +205,29 @@ paths:
       responses:
         "200":
           description: 意象检索结果
+  /api/tools/get_literary_school:
+    post:
+      operationId: getLiterarySchool
+      summary: 查询文学流派与并称成员名单
+      description: 查询文学流派或并称（如唐宋八大家、婉约派）的权威成员名单与书目引文。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - name
+              properties:
+                name:
+                  type: string
+                  description: 文学流派或并称名称（如：唐宋八大家、婉约派）
+                limit:
+                  type: integer
+                  default: 20
+      responses:
+        "200":
+          description: 流派成员与书目引文
   /api/tools/resolve_historical_place:
     post:
       operationId: resolveHistoricalPlace

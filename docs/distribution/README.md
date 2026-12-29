@@ -16,15 +16,16 @@
 ## 二、各平台开户与上架操作清单
 
 ### 1. 魔搭社区 ModelScope MCP 广场 + 阿里云百炼（国内首选）
+- **广场已发布地址**：`https://modelscope.cn/mcp/servers/DobGuski/wenwen-core-mcp`（2026-12-29 已创建）
+- **阿里云百炼联调通过**：自定义 MCP `问问有文化`（`mcp-NjI2MjFlNzNkZmVh`）已以 `streamableHttp` 成功拉取全部 **9 个工具**，并实测 `verify_quote` 运行成功（`57.8 ms`）。
 - **登录账号**：直接复用现有**阿里云账号**（无需新注册）。
 - **上架方式**：选择「外部/自定义 Remote MCP Server（Streamable HTTP）」，填入 `https://wenwen.aeyoome.com/mcp`，鉴权说明标注 `Authorization: Bearer ww_live_...`（引导至 `https://afdian.com/a/wenwenMCP?tab=shop` 获取），或直接关联仓库 `server.json`。
 - **示例联动**：在阿里云百炼创建 1 个「文史审校助手」示范 Agent，挂载本 MCP 后发布，验证 `verify_quote` 与 `verify_classic_quote` 调用。
 
-### 2. 扣子（Coze）插件商店（国内流量最大）
-- **登录账号**：使用 `dobguski@gmail.com` 或绑定手机注册/登录扣子开放平台（`https://www.coze.cn`）。
-- **上架方式**：新建插件 → 选择「通过 OpenAPI / JSON/YAML 导入」→ 上传 [../../deploy/coze_openapi.yaml](../../deploy/coze_openapi.yaml)。
-- **鉴权配置**：选择 Header 鉴权（`X-API-Key` 或 `Authorization: Bearer`），引导开发者填入自己的 `ww_live_...` Key；`/api/verify` 亦支持无 Key 每日免费体验。
-- **示例联动**：创建一个「古诗文防幻觉校对官」公开 Bot 挂载该插件并提交插件商店审核。
+### 2. 扣子（Coze）→ TRAE 轻量版（`lite.trae.cn`）
+- **最新入口**：`https://lite.trae.cn/skills?tab=space&ia=capability&capability=mcp`（原 `www.coze.cn` 已迁移至 `lite.trae.cn`，2026-12-29 实测已取消 OpenAPI 导入，改为 **MCP / Skill / ZIP 插件**）。
+- **自定义 MCP 接入**：支持 `Streamable HTTP`（`"type": "streamable_http"`，暂不支持 STDIO 与 OAuth），仅限当前账号私有使用（可作为搭建公开 Skill 的底层能力）。
+- **公开变现入口与门槛**：`我的 → 我的技能 → 开通商户`（`https://code-lite.trae.cn/merchant-management`）需提交**营业执照**等主体资质，**个人无执照开发者暂不走平台原生商户结算**，可仅将 TRAE 作为免费 Demo/引流窗口（引导至爱发电 `wenwenMCP`）。
 
 ### 3. Dify 插件市场 / HTTP 工具（触达 B 端工作室）
 - **登录账号**：使用 `dobguski@gmail.com` 登录 Dify 账号。
