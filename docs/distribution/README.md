@@ -33,7 +33,7 @@
 
 ### 4. 海外 MCP 目录（Smithery / Glama）
 - **Smithery**：2026-12-29 实测其已于 **2026-10-31** 关闭托管代理、账号体系与自主提交入口，转为只读公开目录。
-- **Glama（已提交）**：2026-12-29 已通过 `https://glama.ai/mcp/servers` 的 **`Hosted endpoint`** 标签页提交 `https://wenwen.aeyoome.com/mcp`（审核中）；收到认领邮件后，可在 `Admin → Test Profile` 补充一枚测试 `ww_live_...` Key 供其健康检查。
+- **Glama（已通过并完成认领 + 健康检查通过）**：2026-12-29 已通过 `https://wenwen.aeyoome.com/.well-known/glama.json` 完成所有权认领（线上页：`https://glama.ai/mcp/connectors/com.aeyoome.wenwen/wenwen-culture-verifier`），并在 `Admin → Test profile` 完成密钥配置与连通性测试；`Admin → Selling` 支持 Glama Router 按次定价（80% 分成）。
 - **仓库开源状态提醒**：此前 Glama 提示找不到 `DobGuski/wenwen-core-mcp`，若该仓库当前为 Private，按需在 GitHub 设为 Public 以便外部开发者查看源码与 `README`。
 
 ### 5. RapidAPI（海外信用卡收款代理）
