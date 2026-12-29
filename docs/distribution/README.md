@@ -31,10 +31,15 @@
 - **登录账号**：使用 `dobguski@gmail.com` 登录 Dify 账号。
 - **上架方式**：前期可先用「自定义工具 → 导入 OpenAPI」导入 `deploy/coze_openapi.yaml` 验证工作流；再按 Dify CLI 脚手架打包为轻量 Tool Plugin（透传请求至 `https://wenwen.aeyoome.com/api/...`）提交至 Dify Marketplace。
 
-### 4. 海外 MCP 目录（Smithery / Glama / mcpservers.org）
-- **登录账号**：GitHub（`DobGuski`）一键登录。
-- **上架方式**：关联 `DobGuski/wenwen-core-mcp` 仓库，平台会自动读取根目录的 `smithery.yaml` 与 `server.json`。
+### 4. 海外 MCP 目录（Smithery / Glama）
+- **Smithery**：2026-12-29 实测其已于 **2026-10-31** 关闭托管代理、账号体系与自主提交入口，转为只读公开目录。
+- **Glama（已提交）**：2026-12-29 已通过 `https://glama.ai/mcp/servers` 的 **`Hosted endpoint`** 标签页提交 `https://wenwen.aeyoome.com/mcp`（审核中）；收到认领邮件后，可在 `Admin → Test Profile` 补充一枚测试 `ww_live_...` Key 供其健康检查。
+- **仓库开源状态提醒**：此前 Glama 提示找不到 `DobGuski/wenwen-core-mcp`，若该仓库当前为 Private，按需在 GitHub 设为 Public 以便外部开发者查看源码与 `README`。
 
 ### 5. RapidAPI（海外信用卡收款代理）
-- **登录账号**：使用 `dobguski@gmail.com` 注册 RapidAPI Provider。
-- **上架方式**：导入 [../../deploy/coze_openapi.yaml](../../deploy/coze_openapi.yaml) 作为后端源站；在 RapidAPI 后台统一配置平台代收的月度订阅/超量按次计费，并在网关 Header 注入一枚专用的后端统计 `X-API-Key`（不暴露给终端买家）。
+- **已配置上线（2026-12-29）**：`Wenwen Culture Verifier`（ID：`api_0a0b521d-551a-4530-93d7-712edecdc393`，Base URL：`https://wenwen.aeyoome.com`，公开页：`https://rapidapi.com/DobGuski/api/wenwen-culture-verifier`）。
+- **已落地配置**：
+  - `POST /api/verify`（`verifyArticleQuotes`）已通过分组内 `+ Create Endpoint` 激活（规避了 OpenAPI 导入 504 与顶部 Create Endpoint 的 `groupId` UI 缺陷）；
+  - `Monetize → Public Plans`：`BASIC` 设为 `100 / day` 硬上限，`PRO` 设为 `$0.99 / 月`（5,000 次）；
+  - `Gateway → Secret Headers`：已注入 `X-API-Key` 透传密钥；
+  - 后续可按需在 `api` 分组内继续补齐其余 `/api/tools/*` 端点。

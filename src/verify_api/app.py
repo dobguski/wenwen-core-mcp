@@ -773,6 +773,19 @@ def healthz() -> JSONResponse:
     return JSONResponse(status_code=200 if main_db_ready else 503, content=payload)
 
 
+@app.get("/.well-known/glama.json")
+def glama_claim() -> JSONResponse:
+    """Glama MCP Connector 所有权校验文件（无鉴权、无重定向）。"""
+    token = os.getenv("GLAMA_CLAIM_TOKEN", "glama_claim_Vfkvlq9mYoRXm60VvHP8QUrCazFxqkOn").strip()
+    return JSONResponse(
+        status_code=200,
+        content={
+            "$schema": "https://glama.ai/mcp/schemas/connector.json",
+            "claim": token,
+        },
+    )
+
+
 @app.get("/api/config")
 def public_config() -> dict[str, Any]:
     """公开的前端配置：购买入口、免费额度与可用工具列表。"""
