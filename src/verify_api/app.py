@@ -761,6 +761,79 @@ def terms_page():
     return _render_markdown_page(Path(ROOT_DIR) / "TERMS.md", "服务条款")
 
 
+_B2B_LANDING_HTML = """<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>VOID Culture · 商业离线数据与文史核查 SDK 授权</title>
+  <style>
+    body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;max-width:980px;margin:32px auto;padding:0 18px;color:#1e293b;line-height:1.7;background:#f8fafc;}
+    .hero{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:24px 28px;margin-bottom:20px;}
+    h1{margin:0 0 8px;font-size:24px;color:#0f172a;}
+    h2{margin:24px 0 10px;font-size:18px;color:#0f172a;}
+    .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;margin:16px 0;}
+    .card{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:18px 20px;}
+    .price{font-size:20px;font-weight:700;color:#b45309;margin:8px 0;}
+    .tag{display:inline-block;background:#ecfdf5;color:#065f46;font-size:12px;padding:2px 8px;border-radius:999px;margin-right:6px;}
+    .cta{display:inline-block;background:#0f766e;color:#fff;text-decoration:none;padding:9px 16px;border-radius:8px;font-size:14px;margin-top:8px;}
+    .cta.alt{background:#b45309;}
+    table{width:100%;border-collapse:collapse;background:#fff;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;}
+    th,td{padding:10px 12px;border-bottom:1px solid #e2e8f0;text-align:left;font-size:13px;}
+    th{background:#f1f5f9;}
+    footer{margin-top:28px;font-size:13px;color:#64748b;}
+  </style>
+</head>
+<body>
+  <div class="hero">
+    <span class="tag">100% 商业合规</span><span class="tag">零 EVOBC / 零 CBDB / 零 GPL-LGPL</span>
+    <h1>VOID Culture · 文化数据服务与 B 端离线授权</h1>
+    <p>面向文博展馆、教育硬件、印章文创 SaaS 与 AI 工作流开发者，提供确定性文史核查 API / MCP 与纯离线古文字矢量/真碑字卡数据包。</p>
+    <a class="cta" href="mailto:dobguski@gmail.com?subject=B%E7%AB%AF%E7%A6%BB%E7%BA%BF%E6%8E%88%E6%9D%83%E5%92%A8%E8%AF%A2">📧 商务试点联系：dobguski@gmail.com</a>
+    <a class="cta alt" href="https://afdian.com/a/wenwenMCP?tab=shop" target="_blank" rel="noopener noreferrer">⚡ API / MCP 自助购卡（¥9.9 起）</a>
+  </div>
+
+  <h2>一、古文字与真碑字卡 · 离线商业授权（B 端试点）</h2>
+  <div class="grid">
+    <div class="card">
+      <strong>A 档 · 矢量字形基础包</strong>
+      <div class="price">¥2,900 <span style="font-size:12px;font-weight:400;color:#64748b;">/ 项目授权</span></div>
+      <p style="font-size:13px;">25,518 条商用古文字 SVG（15,236 独立字，OFL-1.1 / Aoyagi / CC-BY-4.0）+ 98,710 字基础字表 + 7,697 说文释义（180.67 MB SQLite）。</p>
+    </div>
+    <div class="card">
+      <strong>B 档 · 真碑字卡 + 矢量双拼包</strong>
+      <div class="price">¥5,800 <span style="font-size:12px;font-weight:400;color:#64748b;">/ 项目授权</span></div>
+      <p style="font-size:13px;">包含 A 档全部 + 1,840 格人工验收真碑原拓字卡（《曹全碑》849 + 《怀素千字文》991）与离线画廊（188.23 MB）。</p>
+    </div>
+    <div class="card">
+      <strong>C 档 · 离线识篆 ONNX 引擎</strong>
+      <div class="price">¥9,800/年 <span style="font-size:12px;font-weight:400;color:#64748b;">或 ¥16,800 买断</span></div>
+      <p style="font-size:13px;">闭集字形候选与人机协同初筛引擎：B 档全部 + v3.5（7,244 字）ONNX + T4 多字框选 SDK，纯端侧无网运行。</p>
+    </div>
+  </div>
+
+  <h2>二、云端文史核查与识篆接口（MCP + REST 一卡双通）</h2>
+  <table>
+    <thead><tr><th>能力</th><th>端点 / 工具</th><th>核心价值</th></tr></thead>
+    <tbody>
+      <tr><td>长文文史体检</td><td><code>POST /api/audit</code> / <code>audit_cultural_text</code></td><td>引文核查 + 125 部典籍 + 朝代/年号/纪年穿越检测 + 人物意象流派画像</td></tr>
+      <tr><td>拍碑识篆（云端）</td><td><code>POST /api/zi/recognize</code></td><td>传入图片 Base64 返回闭集 Top-K 古字候选与字源演变深链</td></tr>
+      <tr><td>60.2 万语义寻诗</td><td><code>search_poetry_by_meaning</code></td><td>支持 <code>full_works</code> 60.2 万全量诗文按意境检索</td></tr>
+    </tbody>
+  </table>
+
+  <footer>
+    <p>交付保障：随包提供 SHA-256 校验清单与 14 天验收支持；不包含任何学术非商（NC）数据集。<a href="/">返回在线核查首页</a> · <a href="/terms">服务条款</a> · <a href="/privacy">隐私政策</a></p>
+  </footer>
+</body>
+</html>"""
+
+
+@app.get("/b2b", response_class=HTMLResponse)
+def b2b_landing_page():
+    return HTMLResponse(content=_B2B_LANDING_HTML)
+
+
 @app.get("/healthz")
 def healthz() -> JSONResponse:
     """轻量健康检查：检查主库/加速库/配额库及 Stage 2 扩展集市可用性，不查询大库内容。"""
