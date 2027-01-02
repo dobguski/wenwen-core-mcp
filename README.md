@@ -28,7 +28,7 @@
 | 工具 | 作用 | 关键返回 |
 | --- | --- | --- |
 | `verify_quote` | 古诗文、名句的原文真伪、逐字错漏与作者归属核查 | `match_type`：`exact` / `fuzzy_diff` / `author_mismatch` / `not_found`；`diff_spans` 标注逐字差异；标准原文与出处 |
-| `audit_cultural_text` | 长文/脚本综合文史体检（抽取引文并同步核查诗文、125 部典籍、人物消歧与地名） | 结构化 `issues`、`audit_scope` 核查范围说明与 Markdown 体检报告 |
+| `audit_cultural_text` | 长文/脚本综合文史体检（引文抽取 + 诗文/125部典籍核查 + 朝代/年号/纪年穿越检测 + 人物消歧/流派与意象画像） | 结构化 `issues`（含 `figure_dynasty_mismatch` / `figure_era_anachronism` / `figure_year_anachronism` / `cross_figure_anachronism`）、`audit_scope` 与 Markdown 报告 |
 | `search_works` | 按作者、题名、朝代或正文关键词确定性检索公版诗词与单篇诗文 | 作品列表、120 字摘要、作品 ID 与数据库定位 |
 | `get_person_profile` | 查询历史人物基础档案 | 朝代、字号、生卒（含 Wikidata CC0 校验）、籍贯、Wikidata QID、简介与代表作 |
 | `check_entity_ambiguity` | 同名 / 同字号人物消歧 | 候选实体列表、Wikidata QID、生卒与作品数，用于二次确认 |
@@ -225,7 +225,7 @@ python scripts/privacy_check.py
 | Tool | Purpose | Key Output |
 | --- | --- | --- |
 | `verify_quote` | Verify Classical Chinese quote authenticity, character-level diffs, and author attribution | `match_type` (`exact` / `fuzzy_diff` / `author_mismatch` / `not_found`), `diff_spans`, canonical text & source locators |
-| `audit_cultural_text` | Long-text / script cultural audit (quotes across poems & 125 classics, figure disambiguation, places) | Structured `issues`, `audit_scope` boundary note & Markdown report |
+| `audit_cultural_text` | Long-text / script cultural audit (quotes across poems & 125 classics, dynasty/era/year anachronism detection, figure disambiguation & imagery/school profile) | Structured `issues`, `audit_scope` boundary note & Markdown report |
 | `search_works` | Search public-domain poems & literary works by author, title, dynasty, or keywords | Work list, 120-char excerpts, work IDs & source locators |
 | `get_person_profile` | Look up historical figure baseline profiles | Dynasty, courtesy/art names, lifespan (Wikidata CC0 checked), birthplace, QID, bio & representative works |
 | `check_entity_ambiguity` | Disambiguate historical figures sharing the same name or alias | Candidate list with Wikidata QID, lifespan & work counts |

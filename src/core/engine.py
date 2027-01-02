@@ -40,6 +40,12 @@ from .tools import (
     get_person_profile as _get_person_profile,
     search_works as _search_works,
 )
+from .temporal import (
+    _parse_int_year,
+    check_figure_temporal_conflicts,
+    enrich_figure_cross_knowledge,
+    extract_temporal_bindings,
+)
 
 VALID_LICENSE_PROFILES = {"commercial", "academic_nc"}
 CORE_TOOLS = (
@@ -52,7 +58,7 @@ CORE_TOOLS = (
 
 
 _QUOTE_PATTERN = re.compile(
-    r"(?:(?P<author>[\u4e00-\u9fa5]{2,4}?)(?:曾说|说过|说|写过|写道|云|诗云|词云|曾写|的《[^》]+》中写道|的))?"
+    r"(?:(?P<author>[\u4e00-\u9fa5]{2,4}?)(?:曾说过|曾说|说过|说|曾写过|写过|写道|云|诗云|词云|曾写|的《[^》]+》中写道|的))?"
     r"(?:"
     r"“(?P<q1>[^”]{4,80})”|"
     r"‘(?P<q2>[^’]{4,80})’|"
@@ -140,6 +146,7 @@ class WenwenEngine:
         classics_trigram_db: str | Path | None = None,
         imagery_mart_db: str | Path | None = None,
         geo_mart_db: str | Path | None = None,
+        cross_mart_db: str | Path | None = None,
         semantic_dir: str | Path | None = None,
         license_profile: str = "commercial",
         hub_base_url: str | None = None,
@@ -170,6 +177,7 @@ class WenwenEngine:
         self.classics_trigram_db = _opt_path(classics_trigram_db, "WENWEN_CLASSICS_TRIGRAM_DB")
         self.imagery_mart_db = _opt_path(imagery_mart_db, "WENWEN_IMAGERY_MART_DB")
         self.geo_mart_db = _opt_path(geo_mart_db, "WENWEN_GEO_MART_DB")
+        self.cross_mart_db = _opt_path(cross_mart_db, "WENWEN_CROSS_MART_DB")
         self.semantic_dir = _opt_path(semantic_dir, "WENWEN_SEMANTIC_DIR")
         self._semantic_index = None
         if self.semantic_dir is not None:
@@ -187,6 +195,7 @@ class WenwenEngine:
             "classics": bool(self.classics_mart_db and self.classics_mart_db.exists()),
             "imagery": bool(self.imagery_mart_db and self.imagery_mart_db.exists()),
             "geo": bool(self.geo_mart_db and self.geo_mart_db.exists()),
+            "cross_temporal": bool(self.cross_mart_db and self.cross_mart_db.exists()),
             "semantic": bool(self._semantic_index is not None),
         }
 
@@ -1482,24 +1491,70 @@ class WenwenEngine:
                 seen_figs.add(clean_name)
                 figure_candidates.append(clean_name)
 
+        temporal_bindings = extract_temporal_bindings(clean_input, self.cross_mart_db)
+        for tb in temporal_bindings:
+            fig_name = tb.get("figure", "").strip()
+            if fig_name and fig_name not in seen_figs:
+                seen_figs.add(fig_name)
+                figure_candidates.append(fig_name)
+
         figures: list[dict[str, Any]] = []
+        figure_profiles_by_name: dict[str, dict[str, Any]] = {}
         for fname in figure_candidates[:10]:
             amb = self.check_entity_ambiguity(fname, limit=3)
             cands = amb.get("data", {}).get("candidates", []) if amb.get("status") != "error" else []
             prof = self.get_person_profile(fname)
             pdata = prof.get("data") if prof.get("status") != "error" else None
             _add_locators(prof.get("locators", []))
+            if pdata:
+                figure_profiles_by_name[fname] = pdata
+            cross_info = enrich_figure_cross_knowledge(
+                (pdata or {}).get("figure_id") or (pdata or {}).get("id") or (pdata or {}).get("anchor_id"),
+                self.cross_mart_db,
+            )
             figures.append({
                 "name": fname,
                 "ambiguous": len(cands) > 1,
                 "candidate_count": len(cands),
                 "profile": pdata,
+                "top_imageries": cross_info["top_imageries"],
+                "schools": cross_info["schools"],
             })
             if len(cands) > 1:
                 issues.append({
                     "severity": "info",
                     "category": "entity_ambiguity",
                     "message": f"人物「{fname}」存在 {len(cands)} 个同名/同字号候选，建议上下文明确朝代。",
+                })
+            for tiss in check_figure_temporal_conflicts(fname, pdata, temporal_bindings, self.cross_mart_db):
+                issues.append(tiss)
+
+        # 引文作者与声称作者时空倒置校验（例如宋代苏轼误署清代纳兰性德之词）
+        for qitem in quote_items:
+            if qitem.get("match_type") != "author_mismatch":
+                continue
+            c_author = qitem.get("claimed_author")
+            r_author = (qitem.get("best_match") or {}).get("author")
+            if not c_author or not r_author or c_author == r_author:
+                continue
+            c_name = re.sub(r"^(?:先秦时期|先秦|西周|东周|春秋|战国|秦朝|秦代|西汉|东汉|两汉|汉朝|汉代|三国|晋朝|晋代|南北朝|隋朝|隋代|初唐|盛唐|中唐|晚唐|唐朝|唐代|北宋|南宋|两宋|宋朝|宋代|辽代|金代|元朝|元代|晚明|明朝|明代|晚清|清末|清朝|清代|民国)", "", c_author).strip() or c_author
+            c_prof = figure_profiles_by_name.get(c_name)
+            if not c_prof:
+                c_prof_res = self.get_person_profile(c_name)
+                if c_prof_res and c_prof_res.get("status") != "error":
+                    c_prof = c_prof_res.get("data")
+            r_prof_res = self.get_person_profile(r_author) if r_author not in figure_profiles_by_name else None
+            r_prof = figure_profiles_by_name.get(r_author) or (
+                r_prof_res.get("data") if r_prof_res and r_prof_res.get("status") != "error" else None
+            )
+            c_death = _parse_int_year((c_prof or {}).get("death_year"))
+            r_birth = _parse_int_year((r_prof or {}).get("birth_year"))
+            if c_death is not None and r_birth is not None and c_death < r_birth:
+                issues.append({
+                    "severity": "high",
+                    "category": "cross_figure_anachronism",
+                    "input_quote": qitem["input_quote"],
+                    "message": f"引文时空倒置：「{c_name}」（卒于 {c_death} 年）早于原作者「{r_author}」（生于 {r_birth} 年），不可能引用或创作该句。",
                 })
 
         places: list[dict[str, Any]] = []
@@ -1535,7 +1590,8 @@ class WenwenEngine:
             "checked_quotes": stats["total_quotes"],
             "checked_figures": [f["name"] for f in figures],
             "checked_places": [p["name"] for p in places],
-            "unchecked_note": "仅对带引号的引文、引号前声称作者及显式传入的 check_figures/check_places 做确定性核验；未加引号的史实叙述与未显式传入的人物/地名不在本次核查范围内。",
+            "temporal_bindings_checked": len(temporal_bindings),
+            "unchecked_note": "已覆盖带引号引文、引号前声称作者、「朝代/年号/公元纪年+人物」时空绑定及显式传入的 check_figures/check_places；其余未加引号的纯叙事史实不在核查范围内。",
         }
 
         return make_response(

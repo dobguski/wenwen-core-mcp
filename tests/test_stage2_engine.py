@@ -600,6 +600,7 @@ _REAL_PATHS = {
     "classics_trigram_db": _REAL_HUB / "marts_v2" / "quote_trigram_classics.db",
     "imagery_mart_db": _REAL_HUB / "marts_v2" / "wenwen_imagery_mart.db",
     "geo_mart_db": _REAL_HUB / "marts_v2" / "wenwen_geo_id_mart.db",
+    "cross_mart_db": _REAL_HUB / "marts_v2" / "wenwen_cross_mart.db",
 }
 
 
@@ -761,6 +762,35 @@ class Stage2RealMartsIntegrationTests(unittest.TestCase):
             finally:
                 quota_mod.QUOTA_DB = old_quota
                 app_mod.get_default_engine = old_eng
+
+    def test_m2_temporal_anachronism_and_cross_knowledge(self):
+        self.assertTrue(self.eng.capabilities()["cross_temporal"])
+        bad_text = (
+            "唐代苏轼曾写过“人生若只如初见”。"
+            "此外，乾隆年间的杜甫与公元1100年的李白也曾探讨诗艺。"
+        )
+        res = self.eng.audit_cultural_text(text=bad_text)
+        self.assertEqual(res["status"], "ok")
+        cats = {i["category"] for i in res["data"]["issues"]}
+        self.assertIn("figure_dynasty_mismatch", cats)
+        self.assertIn("figure_era_anachronism", cats)
+        self.assertIn("figure_year_anachronism", cats)
+        self.assertIn("cross_figure_anachronism", cats)
+        self.assertIn("author_mismatch", cats)
+
+        # 人物暗知识画像增强（高频意象 + 流派）
+        figs = {f["name"]: f for f in res["data"]["figures"]}
+        self.assertIn("李白", figs)
+        self.assertGreaterEqual(len(figs["李白"]["top_imageries"]), 1)
+        self.assertIn("苏轼", figs)
+        self.assertGreaterEqual(len(figs["苏轼"]["schools"]), 1)
+
+        # 正向对照：无时空穿越时不误报
+        good_res = self.eng.audit_cultural_text(text="唐代李白于开元年间写下“床前明月光”。")
+        good_cats = {i["category"] for i in good_res["data"]["issues"]}
+        self.assertNotIn("figure_dynasty_mismatch", good_cats)
+        self.assertNotIn("figure_era_anachronism", good_cats)
+        self.assertNotIn("figure_year_anachronism", good_cats)
 
 
 if __name__ == "__main__":
