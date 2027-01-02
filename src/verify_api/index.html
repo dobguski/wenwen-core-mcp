@@ -365,6 +365,24 @@
   </div>
 </div>
 
+<details class="panel" style="margin:18px auto 0;max-width:1120px;padding:14px 18px;">
+  <summary style="cursor:pointer;font-weight:600;color:#1e293b;">⚡ 开发者接入示例：MCP / 长文文史体检（/api/audit）/ 拍碑识篆（/api/zi/recognize）</summary>
+  <div style="margin-top:12px;font-size:13px;color:#334155;line-height:1.65;">
+    <p><strong>1. Remote MCP（Streamable HTTP）：</strong><code>https://wenwen.aeyoome.com/mcp</code>（<code>initialize</code> 与 <code>tools/list</code> 免 Key 免费发现，<code>tools/call</code> 需请求头 <code>Authorization: Bearer ww_live_...</code>）。</p>
+    <p><strong>2. 长文/脚本文史体检（<code>POST /api/audit</code>）：</strong>一次提交最多 8,000 字，自动抽取引号引文并同步核查诗文、125 部公版典籍、人物消歧与显式指定地名（注意：纯无引号长文不触发逐句全文扫描，详见返回 <code>audit_scope</code>）。</p>
+    <pre style="background:#0f172a;color:#e2e8f0;padding:10px 12px;border-radius:8px;overflow-x:auto;font-size:12px;">curl -X POST https://wenwen.aeyoome.com/api/audit \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer YOUR_API_KEY" \
+  -d '{"text":"苏轼曾写过“人生若只如初见”。","check_figures":["纳兰性德"],"check_places":["长安"]}'</pre>
+    <p><strong>3. 拍碑识篆 · 古文字闭集候选（<code>POST /api/zi/recognize</code>）：</strong>传入图片 Base64（解码上限 2MB），调用商用六书体（7,244 字）与 T4 框选引擎返回候选及字源演变深链（仅供文化科普闭集候选参考，非学术考释定论）。</p>
+    <pre style="background:#0f172a;color:#e2e8f0;padding:10px 12px;border-radius:8px;overflow-x:auto;font-size:12px;">curl -X POST https://wenwen.aeyoome.com/api/zi/recognize \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer YOUR_API_KEY" \
+  -d '{"image_base64":"&lt;BASE64_IMAGE&gt;","mode":"single","top_k":5}'</pre>
+    <p style="color:#64748b;margin-bottom:0;">商业合规声明：全端点严格基于 <code>commercial_ok</code> 底座（零 CBDB / CHGIS / shiji-kb / EVOBC / HUST-OBC）。自助购卡：<a href="https://afdian.com/a/wenwenMCP?tab=shop" target="_blank" rel="noopener noreferrer">爱发电电铺</a> · 商务/离线授权：<code>dobguski@gmail.com</code></p>
+  </div>
+</details>
+
 <footer class="site-footer">
   <p class="footer-support">自助购卡：<a class="support-link" href="https://afdian.com/a/wenwenMCP?tab=shop" target="_blank" rel="noopener noreferrer">⚡ 爱发电电铺（付款自动秒发卡密）</a> · <a id="ww-footer-pay-link" class="support-link" href="#" style="display:none;">支付宝扫码（备用人工通道）</a></p>
   <p id="ww-footer-note" class="footer-note">网页端每日免费 3 次；网页畅享卡与 MCP / REST API 次卡包均已在 <a class="support-link" href="https://afdian.com/a/wenwenMCP?tab=shop" target="_blank" rel="noopener noreferrer">爱发电电铺</a> 开放自助秒发，团队定制与咨询请联系 <a class="support-link" href="mailto:dobguski@gmail.com">dobguski@gmail.com</a>。</p>

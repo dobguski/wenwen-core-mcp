@@ -367,6 +367,7 @@ class HttpAndMcpSecurityTests(unittest.TestCase):
     def setUp(self):
         q.init_db()
         verify_app.WEB_RATE_LIMITER.reset()
+        verify_app.MCP_DISCOVERY_RATE_LIMITER.reset()
         with q._conn() as conn:
             conn.execute("DELETE FROM ip_quota")
             conn.execute("DELETE FROM api_keys")
@@ -564,6 +565,60 @@ class HttpAndMcpSecurityTests(unittest.TestCase):
         with q._conn() as conn:
             used3 = conn.execute("SELECT total_used FROM api_keys WHERE key_hash=?", (key_hash,)).fetchone()["total_used"]
         self.assertEqual(used3, 0)
+
+    def test_mcp_anonymous_discovery_and_rate_limit(self):
+        async def _downstream_ok(scope, receive, send):
+            resp = json.dumps({"jsonrpc": "2.0", "id": 1, "result": {"ok": True}}).encode("utf-8")
+            await send({"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"application/json")]})
+            await send({"type": "http.response.body", "body": resp, "more_body": False})
+
+        mw = verify_app.MCPAuthMiddleware(_downstream_ok)
+
+        for method in ("initialize", "notifications/initialized", "tools/list", "ping"):
+            body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method}).encode("utf-8")
+            st, _, _ = _asgi_request(mw, "POST", "/mcp", headers={"content-type": "application/json"}, body=body)
+            self.assertEqual(st, 200, msg=f"anonymous {method} should succeed")
+
+        # 匿名调用 tools/call、resources/list、混合批处理及非法 JSON 仍返回 401
+        blocked_bodies = [
+            json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "verify_quote"}}).encode("utf-8"),
+            json.dumps({"jsonrpc": "2.0", "id": 2, "method": "resources/list"}).encode("utf-8"),
+            json.dumps([
+                {"jsonrpc": "2.0", "id": 1, "method": "initialize"},
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "verify_quote"}},
+            ]).encode("utf-8"),
+            b"{bad json",
+        ]
+        for b in blocked_bodies:
+            st_blk, _, _ = _asgi_request(mw, "POST", "/mcp", headers={"content-type": "application/json"}, body=b)
+            self.assertEqual(st_blk, 401)
+
+        # 携带无效密钥即使请求 initialize 也应拒绝
+        init_body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize"}).encode("utf-8")
+        st_bad_key, _, _ = _asgi_request(
+            mw,
+            "POST",
+            "/mcp",
+            headers={"content-type": "application/json", "authorization": "Bearer ww_live_invalid"},
+            body=init_body,
+        )
+        self.assertEqual(st_bad_key, 401)
+
+        # 匿名发现接口限频（超过 30 次/分返回 429）
+        verify_app.MCP_DISCOVERY_RATE_LIMITER.reset()
+        statuses = []
+        for _ in range(verify_app.MCP_DISCOVERY_RATE_LIMIT_PER_MIN + 1):
+            st_rl, _, _ = _asgi_request(
+                mw,
+                "POST",
+                "/mcp",
+                headers={"content-type": "application/json"},
+                body=init_body,
+                client_ip="198.51.100.42",
+            )
+            statuses.append(st_rl)
+        self.assertTrue(all(s == 200 for s in statuses[:-1]))
+        self.assertEqual(statuses[-1], 429)
 
     def test_web_session_login_rate_limit(self):
         statuses = []

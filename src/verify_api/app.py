@@ -72,6 +72,15 @@ try:
 except ValueError:
     WEB_RATE_LIMIT_PER_MIN = 6
 
+try:
+    MCP_DISCOVERY_RATE_LIMIT_PER_MIN = int(os.getenv("WENWEN_MCP_DISCOVERY_RATE_LIMIT_PER_MIN", "30"))
+except ValueError:
+    MCP_DISCOVERY_RATE_LIMIT_PER_MIN = 30
+
+_MCP_PUBLIC_DISCOVERY_METHODS = frozenset(
+    {"initialize", "notifications/initialized", "tools/list", "ping"}
+)
+
 
 def _known_tool_names() -> set[str]:
     """动态从已注册的 MCPServer 读取工具白名单，避免与 server.py 漂移。"""
@@ -177,6 +186,9 @@ class _SlidingWindowLimiter:
 
 
 WEB_RATE_LIMITER = _SlidingWindowLimiter(max_requests=WEB_RATE_LIMIT_PER_MIN, window_seconds=60.0)
+MCP_DISCOVERY_RATE_LIMITER = _SlidingWindowLimiter(
+    max_requests=MCP_DISCOVERY_RATE_LIMIT_PER_MIN, window_seconds=60.0
+)
 
 
 def _build_mcp_http_app():
@@ -184,6 +196,10 @@ def _build_mcp_http_app():
     sig = inspect.signature(mcp_server.streamable_http_app).parameters
     if "host" in sig:
         kwargs["host"] = "0.0.0.0"
+    if "session_idle_timeout" in sig:
+        kwargs["session_idle_timeout"] = 300
+    if "max_sessions" in sig:
+        kwargs["max_sessions"] = 2000
     if "transport_security" in sig:
         try:
             from mcp.server.transport_security import TransportSecuritySettings
@@ -237,6 +253,7 @@ class MCPAuthMiddleware:
             full_body = b"".join(body_chunks)
             tool_calls: list[dict[str, Any]] = []
             rpc_method = "unknown"
+            is_public_discovery = False
 
             if full_body:
                 try:
@@ -249,6 +266,13 @@ class MCPAuthMiddleware:
                         it for it in items
                         if isinstance(it, dict) and it.get("method") == "tools/call"
                     ]
+                    is_public_discovery = (
+                        bool(items)
+                        and all(
+                            isinstance(it, dict) and it.get("method") in _MCP_PUBLIC_DISCOVERY_METHODS
+                            for it in items
+                        )
+                    )
                 except Exception:
                     rpc_method = "invalid_json"
 
@@ -305,6 +329,20 @@ class MCPAuthMiddleware:
                     await resp(scope, receive, send)
                     return
                 quota_meta = reserve_res
+            elif not raw_key and is_public_discovery:
+                client_ip = get_client_ip(Request(scope))
+                if not MCP_DISCOVERY_RATE_LIMITER.allow(client_ip):
+                    resp = JSONResponse(
+                        status_code=429,
+                        content={
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "error": {"code": -32029, "message": "发现请求过于频繁，请稍后再试"},
+                        },
+                    )
+                    await resp(scope, receive, send)
+                    return
+                quota_meta = None
             else:
                 auth_res = verify_and_consume_api_key(raw_key, consume=False, rpc_method=rpc_method)
                 if not auth_res["allowed"]:
