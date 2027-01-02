@@ -28,7 +28,7 @@ from .db import build_locator, make_response, readonly_conn
 LOGGER = logging.getLogger("wenwen.semantic")
 
 BGE_QUERY_PREFIX = "为这个句子生成表示以用于检索相关文章："
-VALID_SCOPES = ("all", "famous_lines", "classic_passages", "poems")
+VALID_SCOPES = ("all", "famous_lines", "classic_passages", "poems", "full_works")
 
 
 def _is_cjk_char(cp: int) -> bool:
@@ -121,6 +121,34 @@ class PureBertWordPieceTokenizer:
         return input_ids, attention_mask, token_type_ids
 
 
+def _chunked_int8_topk(
+    ids: np.ndarray,
+    vectors: np.ndarray,
+    row_norms: np.ndarray,
+    query_vec: np.ndarray,
+    k: int = 10,
+) -> list[tuple[int, float]]:
+    count = int(len(ids))
+    q = np.asarray(query_vec, dtype=np.float32).reshape(-1)
+    nq = float(np.linalg.norm(q))
+    if nq < 1e-8 or count == 0:
+        return []
+    q = q / nq
+    chunk = 16384
+    scores = np.empty(count, dtype=np.float32)
+    for s in range(0, count, chunk):
+        e = min(count, s + chunk)
+        dots = vectors[s:e].astype(np.float32) @ q
+        scores[s:e] = dots / row_norms[s:e]
+    take = min(count, max(1, int(k)))
+    if take < count:
+        idx = np.argpartition(-scores, take - 1)[:take]
+        order = idx[np.argsort(-scores[idx], kind="stable")]
+    else:
+        order = np.argsort(-scores, kind="stable")
+    return [(int(ids[int(i)]), float(scores[int(i)])) for i in order]
+
+
 class _Int8Bucket:
     def __init__(self, path: Path) -> None:
         self.path = path
@@ -128,32 +156,27 @@ class _Int8Bucket:
             self.ids = np.ascontiguousarray(payload["ids"], dtype=np.int64)
             self.vectors = np.ascontiguousarray(payload["vectors"], dtype=np.int8)
             scales = np.asarray(payload["scales"], dtype=np.float32).reshape(-1)
-            # Precompute exact row norms in float32 for cosine similarity
             norms = np.linalg.norm(self.vectors.astype(np.float32), axis=1)
             self.row_norms = np.maximum(norms, np.float32(1e-8))
             self.scales = scales
         self.count = int(len(self.ids))
 
     def top_k(self, query_vec: np.ndarray, k: int = 10) -> list[tuple[int, float]]:
-        q = np.asarray(query_vec, dtype=np.float32).reshape(-1)
-        nq = float(np.linalg.norm(q))
-        if nq < 1e-8 or self.count == 0:
-            return []
-        q = q / nq
-        # Chunked int8 -> float32 matmul keeps peak scratch memory tiny (<8 MB)
-        chunk = 16384
-        scores = np.empty(self.count, dtype=np.float32)
-        for s in range(0, self.count, chunk):
-            e = min(self.count, s + chunk)
-            dots = self.vectors[s:e].astype(np.float32) @ q
-            scores[s:e] = dots / self.row_norms[s:e]
-        take = min(self.count, max(1, int(k)))
-        if take < self.count:
-            idx = np.argpartition(-scores, take - 1)[:take]
-            order = idx[np.argsort(-scores[idx], kind="stable")]
-        else:
-            order = np.argsort(-scores, kind="stable")
-        return [(int(self.ids[int(i)]), float(scores[int(i)])) for i in order]
+        return _chunked_int8_topk(self.ids, self.vectors, self.row_norms, query_vec, k)
+
+
+class _MmapInt8Bucket:
+    """Memory-mapped int8 vector bucket for 600k+ works without RAM bloat."""
+
+    def __init__(self, mmap_dir: Path) -> None:
+        self.path = mmap_dir
+        self.ids = np.load(mmap_dir / "ids.npy", mmap_mode="r")
+        self.vectors = np.load(mmap_dir / "vectors.npy", mmap_mode="r")
+        self.row_norms = np.load(mmap_dir / "row_norms.npy", mmap_mode="r")
+        self.count = int(len(self.ids))
+
+    def top_k(self, query_vec: np.ndarray, k: int = 10) -> list[tuple[int, float]]:
+        return _chunked_int8_topk(self.ids, self.vectors, self.row_norms, query_vec, k)
 
 
 class SemanticSearchIndex:
@@ -195,6 +218,7 @@ class SemanticSearchIndex:
                 "aeyoome_famous_lines_bge_small_int8.npz",
                 "aeyoome_classic_passages_bge_small_int8.npz",
                 "aeyoome_curated50k_poems_bge_small_int8.npz",
+                "full602k_mmap/vectors.npy",
             )
         )
 
@@ -228,6 +252,13 @@ class SemanticSearchIndex:
                 p = self.root / fname
                 if p.is_file():
                     self._buckets[key] = _Int8Bucket(p)
+
+            mmap_dir = self.root / "full602k_mmap"
+            if (mmap_dir / "vectors.npy").is_file():
+                full_bucket = _MmapInt8Bucket(mmap_dir)
+                self._buckets["full_works"] = full_bucket
+                if os.getenv("WENWEN_SEMANTIC_FULL_MMAP", "").strip() == "1":
+                    self._buckets["poems"] = full_bucket
             self._loaded = True
 
     def encode_query(self, query: str) -> np.ndarray:
@@ -326,7 +357,7 @@ class SemanticSearchIndex:
                 ).fetchall():
                     cls_map[int(r["id"])] = dict(r)
 
-        wrk_ids = [rid for b, rid, _ in selected if b == "poems"]
+        wrk_ids = [rid for b, rid, _ in selected if b in ("poems", "full_works")]
         if wrk_ids and works_db and works_db.exists():
             with readonly_conn(works_db) as con:
                 ph = ",".join("?" for _ in wrk_ids)
@@ -389,7 +420,7 @@ class SemanticSearchIndex:
                         hub_base_url=hub_base_url,
                     )
                 )
-            elif bname == "poems" and rid in wrk_map:
+            elif bname in ("poems", "full_works") and rid in wrk_map:
                 row = wrk_map[rid]
                 snippet = " ".join(str(row.get("content") or "").split())[:180]
                 items.append({
